@@ -1,4 +1,5 @@
 node_modules/
+runtime/
 uploads/
 data/*.db
 data/*.db-wal
