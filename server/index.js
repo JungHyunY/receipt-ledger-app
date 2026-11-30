@@ -612,21 +612,28 @@ app.get('/api/analytics/multi-year/export-excel', async (req, res) => {
   try {
     const analytics = getMultiYearAnalytics();
     const workbook = new ExcelJS.Workbook();
+    const years = analytics.years;
+    const numYears = analytics.numYears;
+    const yearSpan = analytics.yearSpan;
+    const latestYear = analytics.endYear;
 
-    // Sheet 1: 7-Year Category Audit Comparison (과목별 7개년 결산 대조표)
-    const ws1 = workbook.addWorksheet('7개년_과목별_결산대조표');
+    // Sheet 1: Dynamic Multi-Year Category Audit Comparison (과목별 다개년 결산 대조표)
+    const ws1 = workbook.addWorksheet('다개년_과목별_결산대조표');
+    
+    // Total columns: 3 (코드, 분류, 과목명) + years.length * 2 (각 연도 예산, 실집행) + 2 (다개년 연평균, 최근연도 예산)
+    const totalCols = 3 + years.length * 2 + 2;
     
     // Title
-    ws1.mergeCells('A1:R1');
-    const tCell = ws1.getCell('A1');
-    tCell.value = '교회 유년부 7개년(2019~2025) 회계 결산 및 실집행 비교 대조표 (감사/보고용)';
+    ws1.mergeCells(1, 1, 1, totalCols);
+    const tCell = ws1.getCell(1, 1);
+    tCell.value = `교회 유년부 ${numYears}개년(${yearSpan}) 회계 결산 및 실집행 비교 대조표 (감사/보고용)`;
     tCell.font = { name: '맑은 고딕', size: 14, bold: true, color: { argb: 'FF004D40' } };
     tCell.alignment = { horizontal: 'center', vertical: 'middle' };
     ws1.getRow(1).height = 32;
 
-    ws1.mergeCells('A2:R2');
-    const stCell = ws1.getCell('A2');
-    stCell.value = `7개년 총 지출: ${analytics.metrics.total7YearsSpent.toLocaleString()}원 | 연평균 지출: ${analytics.metrics.avgAnnualSpent.toLocaleString()}원 | 평균 집행률: ${analytics.metrics.avgBurnRate}% | 2026년 본예산: 9,000,000원`;
+    ws1.mergeCells(2, 1, 2, totalCols);
+    const stCell = ws1.getCell(2, 1);
+    stCell.value = `${numYears}개년 총 지출: ${analytics.metrics.totalMultiYearSpent.toLocaleString()}원 | 연평균 지출: ${analytics.metrics.avgAnnualSpent.toLocaleString()}원 | 평균 집행률: ${analytics.metrics.avgBurnRate}% | 최근(${latestYear}년) 본예산: ${(analytics.annualSummaries.find(a => a.year === latestYear)?.budget || 0).toLocaleString()}원`;
     stCell.font = { name: '맑은 고딕', size: 10, color: { argb: 'FF45403C' } };
     stCell.alignment = { horizontal: 'center', vertical: 'middle' };
     ws1.getRow(2).height = 20;
@@ -644,8 +651,7 @@ app.get('/api/analytics/multi-year/export-excel', async (req, res) => {
     ws1.mergeCells('C4:C5'); ws1.getCell('C4').value = '과목명';
 
     let col = 4;
-    const histYears = [2019, 2020, 2021, 2022, 2023, 2024, 2025];
-    histYears.forEach(y => {
+    years.forEach(y => {
       const c1 = col;
       const c2 = col + 1;
       ws1.mergeCells(4, c1, 4, c2);
@@ -670,11 +676,15 @@ app.get('/api/analytics/multi-year/export-excel', async (req, res) => {
       col += 2;
     });
 
-    ws1.mergeCells('R4:R5'); ws1.getCell('R4').value = '7개년 평균실집행';
-    ws1.mergeCells('S4:S5'); ws1.getCell('S4').value = '2026년 예산';
+    const avgCol = col;
+    const latestCol = col + 1;
+    ws1.mergeCells(4, avgCol, 5, avgCol);
+    ws1.getCell(4, avgCol).value = `${numYears}개년 연평균실집행`;
+    ws1.mergeCells(4, latestCol, 5, latestCol);
+    ws1.getCell(4, latestCol).value = `${latestYear}년 예산`;
 
-    ['A4', 'B4', 'C4', 'R4', 'S4'].forEach(addr => {
-      const cell = ws1.getCell(addr);
+    [1, 2, 3, avgCol, latestCol].forEach(c => {
+      const cell = ws1.getCell(4, c);
       cell.font = { name: '맑은 고딕', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF004D40' } };
       cell.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -689,7 +699,7 @@ app.get('/api/analytics/multi-year/export-excel', async (req, res) => {
       row.getCell(3).value = item.label;
 
       let c = 4;
-      histYears.forEach(y => {
+      years.forEach(y => {
         row.getCell(c).value = item.yearlyBudget[y] || 0;
         row.getCell(c).numFmt = '#,##0';
         row.getCell(c + 1).value = item.yearlySpent[y] || 0;
@@ -697,15 +707,15 @@ app.get('/api/analytics/multi-year/export-excel', async (req, res) => {
         c += 2;
       });
 
-      row.getCell(18).value = item.avgSpent;
-      row.getCell(18).numFmt = '#,##0';
-      row.getCell(18).font = { bold: true, color: { argb: 'FFB45309' } };
+      row.getCell(avgCol).value = item.avgSpent;
+      row.getCell(avgCol).numFmt = '#,##0';
+      row.getCell(avgCol).font = { bold: true, color: { argb: 'FFB45309' } };
 
-      row.getCell(19).value = item.yearlyBudget[2026] || 0;
-      row.getCell(19).numFmt = '#,##0';
-      row.getCell(19).font = { bold: true, color: { argb: 'FF047857' } };
+      row.getCell(latestCol).value = item.yearlyBudget[latestYear] || 0;
+      row.getCell(latestCol).numFmt = '#,##0';
+      row.getCell(latestCol).font = { bold: true, color: { argb: 'FF047857' } };
 
-      for (let i = 1; i <= 19; i++) {
+      for (let i = 1; i <= totalCols; i++) {
         row.getCell(i).border = {
           top: { style: 'thin', color: { argb: 'FFE2E8F0' } },
           left: { style: 'thin', color: { argb: 'FFE2E8F0' } },
@@ -718,9 +728,9 @@ app.get('/api/analytics/multi-year/export-excel', async (req, res) => {
     ws1.getColumn(1).width = 8;
     ws1.getColumn(2).width = 16;
     ws1.getColumn(3).width = 24;
-    for (let c = 4; c <= 17; c++) ws1.getColumn(c).width = 13;
-    ws1.getColumn(18).width = 16;
-    ws1.getColumn(19).width = 16;
+    for (let c = 4; c < avgCol; c++) ws1.getColumn(c).width = 13;
+    ws1.getColumn(avgCol).width = 18;
+    ws1.getColumn(latestCol).width = 18;
 
     // Sheet 2: Annual Summary Matrix (연도별 결산 총괄)
     const ws2 = workbook.addWorksheet('연도별_결산총괄');
@@ -729,7 +739,9 @@ app.get('/api/analytics/multi-year/export-excel', async (req, res) => {
     ws2.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF004D40' } };
     ws2.getRow(1).height = 24;
 
+    const currentActualYear = new Date().getFullYear();
     analytics.annualSummaries.forEach(a => {
+      const isCurrentOngoing = a.year >= currentActualYear;
       const r = ws2.addRow([
         `${a.year}년`,
         a.budget,
@@ -737,7 +749,7 @@ app.get('/api/analytics/multi-year/export-excel', async (req, res) => {
         a.income,
         a.balance,
         `${a.burnRate}%`,
-        a.year === 2026 ? '당해년도 진행중' : '결산완료'
+        isCurrentOngoing ? '당해년도 진행중' : '결산완료'
       ]);
       r.getCell(2).numFmt = '#,##0';
       r.getCell(3).numFmt = '#,##0';
@@ -749,14 +761,14 @@ app.get('/api/analytics/multi-year/export-excel', async (req, res) => {
 
     // Sheet 3: Monthly Seasonality (월별 지출 계절성 분석)
     const ws3 = workbook.addWorksheet('월별_지출패턴_분석');
-    ws3.addRow(['월', '7개년 누적 지출액(원)', '월평균 지출액(원)', '연간 지출 비중(%)', '집중 행사/특이사항']);
+    ws3.addRow(['월', `${numYears}개년 누적 지출액(원)`, '월평균 지출액(원)', '연간 지출 비중(%)', '집중 행사/특이사항']);
     ws3.getRow(1).font = { name: '맑은 고딕', bold: true, color: { argb: 'FFFFFFFF' } };
     ws3.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF004D40' } };
     ws3.getRow(1).height = 24;
 
-    const total7Y = analytics.metrics.total7YearsSpent || 1;
+    const totalSpentMetric = analytics.metrics.totalMultiYearSpent || 1;
     analytics.monthlySeasonality.forEach(m => {
-      const pct = Math.round((m.totalSpent / total7Y) * 1000) / 10;
+      const pct = Math.round((m.totalSpent / totalSpentMetric) * 1000) / 10;
       let note = '-';
       if (m.month === 12) note = '성탄절, 연말결산, 연말시상 피크';
       else if (m.month === 6) note = '상반기 달란트잔치, 여름성경학교 준비 피크';
@@ -777,12 +789,12 @@ app.get('/api/analytics/multi-year/export-excel', async (req, res) => {
 
     for (let c = 1; c <= 5; c++) ws3.getColumn(c).width = 22;
 
-    const fileName = `유년부_7개년_회계결산_비교대조표_${Date.now()}.xlsx`;
+    const fileName = `유년부_다개년_회계결산_비교대조표_${Date.now()}.xlsx`;
     const exportPath = path.join(__dirname, '..', 'uploads', fileName);
     await workbook.xlsx.writeFile(exportPath);
     res.download(exportPath, fileName);
   } catch (err) {
-    console.error('7개년 회계 결산 대조표 엑셀 생성 실패:', err);
+    console.error('다개년 회계 결산 대조표 엑셀 생성 실패:', err);
     res.status(500).json({ error: err.message });
   }
 });

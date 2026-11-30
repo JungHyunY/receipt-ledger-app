@@ -151,7 +151,7 @@
     </button>
     <button onclick="switchView('analytics')" id="navTabAnalytics" class="nav-tab px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 font-mono bg-yds-ivory hover:bg-[#EFE8DF] text-yds-ink-700 border border-yds-border transition-colors">
       <i data-lucide="bar-chart-3" class="w-4 h-4 text-indigo-600"></i>
-      <span>7개년 통계 및 결산 분석 (ANALYTICS & AUDIT)</span>
+      <span id="navAnalyticsTabTitle">다개년 통계 및 결산 분석 (ANALYTICS & AUDIT)</span>
     </button>
   </nav>
 
@@ -661,15 +661,15 @@
             <i data-lucide="bar-chart-2" class="w-4 h-4"></i>
           </div>
           <div>
-            <h2 class="text-sm font-bold text-yds-ink-900 font-mono">7개년(2019~2025) 다개년 회계 통계 및 감사 결산 분석</h2>
-            <p class="text-xs text-yds-ink-500">1,173건 지출과 149건 수입 이력을 기반으로 연도별 결산 비교, 과목별 랭킹, 월별 지출 계절성을 분석합니다.</p>
+            <h2 id="anaHeaderTitle" class="text-sm font-bold text-yds-ink-900 font-mono">다개년 회계 통계 및 감사 결산 분석</h2>
+            <p id="anaHeaderDesc" class="text-xs text-yds-ink-500">지출과 수입 이력을 기반으로 연도별 결산 비교, 과목별 랭킹, 월별 지출 계절성을 분석합니다.</p>
           </div>
         </div>
 
         <div class="flex items-center gap-2">
-          <button onclick="exportAnalyticsExcel()" class="px-3.5 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-700 flex items-center gap-1.5 font-mono shadow-xs" title="2019~2025 전 과목 예산 및 실집행 비교 대조표 엑셀 다운로드">
+          <button onclick="exportAnalyticsExcel()" class="px-3.5 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-700 flex items-center gap-1.5 font-mono shadow-xs" title="전 과목 예산 및 실집행 비교 대조표 엑셀 다운로드">
             <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
-            <span>7개년 감사 결산표 엑셀 다운로드</span>
+            <span id="anaExportBtnText">다개년 감사 결산표 엑셀 다운로드</span>
           </button>
           <button onclick="loadMultiYearAnalytics()" class="px-3 py-2 rounded-lg bg-yds-ivory hover:bg-[#EFE8DF] text-yds-ink-800 border border-yds-borderStrong flex items-center gap-1.5 text-xs font-mono font-medium shadow-2xs">
             <i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-indigo-600"></i>
@@ -681,17 +681,17 @@
       <!-- KPI Summary Cards -->
       <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div class="bg-white border border-yds-border rounded-xl p-4 shadow-xs">
-          <div class="text-[11px] font-mono text-yds-ink-500 mb-1">7개년 누적 총 실지출</div>
+          <div id="anaTotalSpentLabel" class="text-[11px] font-mono text-yds-ink-500 mb-1">다개년 누적 총 실지출</div>
           <div id="anaTotalSpentText" class="text-xl font-bold font-mono text-yds-ink-900">0 원</div>
           <div id="anaAvgSpentSub" class="text-[11px] text-yds-ink-500 mt-1">연평균: 0 원</div>
         </div>
         <div class="bg-white border border-yds-border rounded-xl p-4 shadow-xs">
-          <div class="text-[11px] font-mono text-yds-ink-500 mb-1">7개년 누적 총 수입(청구/찬조)</div>
+          <div id="anaTotalIncomeLabel" class="text-[11px] font-mono text-yds-ink-500 mb-1">다개년 누적 총 수입(청구/찬조)</div>
           <div id="anaTotalIncomeText" class="text-xl font-bold font-mono text-emerald-700">0 원</div>
           <div id="anaSurplusSub" class="text-[11px] text-emerald-600 mt-1 font-medium">누적 잔액: +0 원</div>
         </div>
         <div class="bg-white border border-yds-border rounded-xl p-4 shadow-xs">
-          <div class="text-[11px] font-mono text-yds-ink-500 mb-1">7개년 평균 예산 집행률</div>
+          <div id="anaAvgBurnRateLabel" class="text-[11px] font-mono text-yds-ink-500 mb-1">다개년 평균 예산 집행률</div>
           <div id="anaAvgBurnRateText" class="text-xl font-bold font-mono text-amber-700">0%</div>
           <div class="text-[11px] text-yds-ink-500 mt-1">안정적 예산 집행 기준</div>
         </div>
@@ -707,9 +707,9 @@
         <!-- Annual Budget vs Spent Visual Bars -->
         <div class="bg-white border border-yds-border rounded-xl p-5 shadow-xs flex flex-col">
           <div class="flex items-center justify-between mb-4 border-b border-yds-border pb-2.5">
-            <h3 class="text-xs font-bold uppercase tracking-wider text-yds-ink-800 flex items-center gap-2 font-mono">
+            <h3 id="anaAnnualTrendTitle" class="text-xs font-bold uppercase tracking-wider text-yds-ink-800 flex items-center gap-2 font-mono">
               <i data-lucide="bar-chart" class="w-4 h-4 text-yds-pineTeal-600"></i>
-              연도별 예산 대비 실지출 집행 추이 (2019 ~ 2026)
+              연도별 예산 대비 실지출 집행 추이
             </h3>
             <div class="flex items-center gap-3 text-[11px] font-mono">
               <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded bg-yds-pineTeal-500 inline-block"></span> 예산</span>
@@ -724,9 +724,9 @@
         <!-- Monthly Seasonality Breakdown -->
         <div class="bg-white border border-yds-border rounded-xl p-5 shadow-xs flex flex-col">
           <div class="flex items-center justify-between mb-4 border-b border-yds-border pb-2.5">
-            <h3 class="text-xs font-bold uppercase tracking-wider text-yds-ink-800 flex items-center gap-2 font-mono">
+            <h3 id="anaSeasonalityTitle" class="text-xs font-bold uppercase tracking-wider text-yds-ink-800 flex items-center gap-2 font-mono">
               <i data-lucide="calendar" class="w-4 h-4 text-indigo-600"></i>
-              월별 지출 계절성 패턴 (1월 ~ 12월 7개년 누적 및 평균)
+              월별 지출 계절성 패턴 (1월 ~ 12월 누적 및 연평균)
             </h3>
             <span class="text-[11px] font-mono text-yds-ink-500">집중 지출월 분석</span>
           </div>
@@ -745,9 +745,9 @@
         <!-- Top 10 Spending Categories -->
         <div class="bg-white border border-yds-border rounded-xl p-5 shadow-xs flex flex-col">
           <div class="flex items-center justify-between mb-4 border-b border-yds-border pb-2.5">
-            <h3 class="text-xs font-bold uppercase tracking-wider text-yds-ink-800 flex items-center gap-2 font-mono">
+            <h3 id="anaTop10Title" class="text-xs font-bold uppercase tracking-wider text-yds-ink-800 flex items-center gap-2 font-mono">
               <i data-lucide="trophy" class="w-4 h-4 text-amber-600"></i>
-              7개년 누적 최고 지출 과목 TOP 10
+              누적 최고 지출 과목 TOP 10
             </h3>
             <span class="text-[11px] font-mono text-yds-ink-500">누적 금액 순</span>
           </div>
@@ -771,32 +771,19 @@
         </div>
       </div>
 
-      <!-- Full-Width Matrix Table: 7-Year Category Comparison -->
+      <!-- Full-Width Matrix Table: Multi-Year Category Comparison -->
       <div class="bg-white border border-yds-border rounded-xl overflow-hidden shadow-xs flex flex-col">
         <div class="px-5 py-3 border-b border-yds-border flex items-center justify-between bg-yds-canvas">
-          <h3 class="text-xs font-bold uppercase tracking-wider text-yds-ink-800 flex items-center gap-2 font-mono">
+          <h3 id="anaMatrixTitle" class="text-xs font-bold uppercase tracking-wider text-yds-ink-800 flex items-center gap-2 font-mono">
             <i data-lucide="table" class="w-4 h-4 text-yds-pineTeal-600"></i>
-            7개년(2019~2025) 전 과목 결산 비교 대조표 (33개 과목)
+            다개년 전 과목 결산 비교 대조표
           </h3>
           <span class="text-xs font-mono text-yds-ink-500">단위: 원 (KRW)</span>
         </div>
         <div class="overflow-x-auto max-h-[500px]">
           <table class="w-full text-left text-xs border-collapse font-sans">
-            <thead class="sticky top-0 bg-yds-canvas z-10">
-              <tr class="border-b border-yds-border text-yds-ink-500 font-mono font-medium">
-                <th class="py-2.5 px-3 w-14 text-center">코드</th>
-                <th class="py-2.5 px-3 w-24">분류</th>
-                <th class="py-2.5 px-3 w-36">과목명</th>
-                <th class="py-2.5 px-2.5 text-right w-24">2019실집행</th>
-                <th class="py-2.5 px-2.5 text-right w-24">2020실집행</th>
-                <th class="py-2.5 px-2.5 text-right w-24">2021실집행</th>
-                <th class="py-2.5 px-2.5 text-right w-24">2022실집행</th>
-                <th class="py-2.5 px-2.5 text-right w-24">2023실집행</th>
-                <th class="py-2.5 px-2.5 text-right w-24">2024실집행</th>
-                <th class="py-2.5 px-2.5 text-right w-24">2025실집행</th>
-                <th class="py-2.5 px-3 text-right w-28 bg-amber-50/50 text-amber-900 font-bold">7개년 연평균</th>
-                <th class="py-2.5 px-3 text-right w-28 bg-emerald-50/50 text-emerald-900 font-bold">2026 예산</th>
-              </tr>
+            <thead id="anaMatrixThead" class="sticky top-0 bg-yds-canvas z-10">
+              <!-- Rendered dynamically in JS based on available years -->
             </thead>
             <tbody id="anaMatrixTableBody" class="divide-y divide-yds-border text-yds-ink-800">
               <!-- Rendered dynamically -->
@@ -2451,14 +2438,45 @@
         const data = await res.json();
         multiYearAnalyticsData = data;
 
-        const m = data.metrics;
-        document.getElementById('anaTotalSpentText').innerText = `${m.total7YearsSpent.toLocaleString()} 원`;
-        document.getElementById('anaAvgSpentSub').innerText = `연평균: ${m.avgAnnualSpent.toLocaleString()} 원`;
-        document.getElementById('anaTotalIncomeText').innerText = `${m.total7YearsIncome.toLocaleString()} 원`;
+        const years = data.years || [];
+        const numYears = data.numYears || years.length;
+        const yearSpan = data.yearSpan || `${years[0]}~${years[years.length - 1]}`;
+        const latestYear = data.endYear || years[years.length - 1];
 
-        const surplus = m.total7YearsIncome - m.total7YearsSpent;
+        // Dynamic Titles & Labels
+        const navTab = document.getElementById('navAnalyticsTabTitle');
+        if (navTab) navTab.innerText = `${numYears}개년 통계 및 결산 분석 (ANALYTICS & AUDIT)`;
+        const anaHeader = document.getElementById('anaHeaderTitle');
+        if (anaHeader) anaHeader.innerText = `${numYears}개년(${yearSpan}) 회계 통계 및 감사 결산 분석`;
+        const anaExportBtn = document.getElementById('anaExportBtnText');
+        if (anaExportBtn) anaExportBtn.innerText = `${numYears}개년 감사 결산표 엑셀 다운로드`;
+        const anaTotalSpentLbl = document.getElementById('anaTotalSpentLabel');
+        if (anaTotalSpentLbl) anaTotalSpentLbl.innerText = `${numYears}개년 누적 총 실지출`;
+        const anaTotalIncLbl = document.getElementById('anaTotalIncomeLabel');
+        if (anaTotalIncLbl) anaTotalIncLbl.innerText = `${numYears}개년 누적 총 수입(청구/찬조)`;
+        const anaAvgBurnLbl = document.getElementById('anaAvgBurnRateLabel');
+        if (anaAvgBurnLbl) anaAvgBurnLbl.innerText = `${numYears}개년 평균 예산 집행률`;
+
+        const anaAnnualTrendTitle = document.getElementById('anaAnnualTrendTitle');
+        if (anaAnnualTrendTitle) anaAnnualTrendTitle.innerHTML = `<i data-lucide="bar-chart" class="w-4 h-4 text-yds-pineTeal-600"></i>연도별 예산 대비 실지출 집행 추이 (${yearSpan})`;
+        const anaSeasonalityTitle = document.getElementById('anaSeasonalityTitle');
+        if (anaSeasonalityTitle) anaSeasonalityTitle.innerHTML = `<i data-lucide="calendar" class="w-4 h-4 text-indigo-600"></i>월별 지출 계절성 패턴 (1월 ~ 12월 ${numYears}개년 누적 및 연평균)`;
+        const anaTop10Title = document.getElementById('anaTop10Title');
+        if (anaTop10Title) anaTop10Title.innerHTML = `<i data-lucide="trophy" class="w-4 h-4 text-amber-600"></i>${numYears}개년 누적 최고 지출 과목 TOP 10`;
+        const anaMatrixTitle = document.getElementById('anaMatrixTitle');
+        if (anaMatrixTitle) anaMatrixTitle.innerHTML = `<i data-lucide="table" class="w-4 h-4 text-yds-pineTeal-600"></i>${numYears}개년(${yearSpan}) 전 과목 결산 비교 대조표 (${data.categoryTrends.length}개 과목)`;
+
+        const m = data.metrics;
+        const totalSpent = m.totalMultiYearSpent || m.total7YearsSpent || 0;
+        const totalIncome = m.totalMultiYearIncome || m.total7YearsIncome || 0;
+        document.getElementById('anaTotalSpentText').innerText = `${totalSpent.toLocaleString()} 원`;
+        document.getElementById('anaAvgSpentSub').innerText = `연평균: ${m.avgAnnualSpent.toLocaleString()} 원`;
+        document.getElementById('anaTotalIncomeText').innerText = `${totalIncome.toLocaleString()} 원`;
+
+        const surplus = totalIncome - totalSpent;
         const sign = surplus >= 0 ? '+' : '';
-        document.getElementById('anaSurplusSub').innerText = `누적 잔액: ${sign}${surplus.toLocaleString()} 원 (흑자)`;
+        const statusText = surplus >= 0 ? '흑자' : '적자';
+        document.getElementById('anaSurplusSub').innerText = `누적 잔액: ${sign}${surplus.toLocaleString()} 원 (${statusText})`;
         document.getElementById('anaAvgBurnRateText').innerText = `${m.avgBurnRate}%`;
 
         if (m.topCategories && m.topCategories.length > 0) {
@@ -2469,9 +2487,9 @@
 
         renderAnnualBars(data.annualSummaries);
         renderMonthlySeasonality(data.monthlySeasonality);
-        renderTop10Categories(data.categoryTrends.slice(0, 10), m.total7YearsSpent);
+        renderTop10Categories(data.categoryTrends.slice(0, 10), totalSpent, latestYear);
         renderAnalyticsInsights(data);
-        renderMatrixTable(data.categoryTrends);
+        renderMatrixTable(data.categoryTrends, years, latestYear, numYears);
 
         lucide.createIcons();
       } catch (err) {
@@ -2488,11 +2506,12 @@
       if (!container) return;
 
       const maxVal = Math.max(...annuals.map(a => Math.max(a.budget, a.spent)), 12000000);
+      const currentCalendarYear = new Date().getFullYear();
 
       container.innerHTML = annuals.map(a => {
         const bPct = Math.min(Math.round((a.budget / maxVal) * 100), 100);
         const sPct = Math.min(Math.round((a.spent / maxVal) * 100), 100);
-        const isCurrent = a.year === 2026;
+        const isCurrent = a.year >= currentCalendarYear;
         const badgeColor = a.burnRate > 110 ? 'bg-rose-50 text-rose-700 border-rose-200' : (a.burnRate > 100 ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200');
 
         return `
@@ -2522,11 +2541,11 @@
       if (!container) return;
 
       const maxM = Math.max(...months.map(m => m.avgSpent), 1);
-      const total7Y = months.reduce((acc, m) => acc + m.totalSpent, 0) || 1;
+      const totalSpentAcrossMonths = months.reduce((acc, m) => acc + m.totalSpent, 0) || 1;
 
       container.innerHTML = months.map(m => {
         const hPct = Math.max(Math.round((m.avgSpent / maxM) * 100), 8);
-        const pctOfTotal = Math.round((m.totalSpent / total7Y) * 1000) / 10;
+        const pctOfTotal = Math.round((m.totalSpent / totalSpentAcrossMonths) * 1000) / 10;
         const isPeak = m.month === 12 || m.month === 6 || m.month === 7;
         const barColor = isPeak ? 'bg-indigo-600 text-white' : 'bg-yds-pineTeal-100 text-yds-pineTeal-800';
 
@@ -2546,11 +2565,11 @@
       }).join('');
     }
 
-    function renderTop10Categories(top10, total7YearsSpent) {
+    function renderTop10Categories(top10, totalSpentMetric, latestYear) {
       const container = document.getElementById('anaTop10Container');
       if (!container) return;
 
-      const totalSpentSafe = total7YearsSpent || 1;
+      const totalSpentSafe = totalSpentMetric || 1;
 
       container.innerHTML = top10.map((item, idx) => {
         const pct = Math.round((item.totalSpent / totalSpentSafe) * 1000) / 10;
@@ -2574,7 +2593,7 @@
             </div>
             <div class="flex items-center justify-between text-[10px] font-mono text-yds-ink-400 mt-1">
               <span>연평균: ${item.avgSpent.toLocaleString()}원/년</span>
-              <span>2026 예산: ${(item.yearlyBudget[2026] || 0).toLocaleString()}원</span>
+              <span>${latestYear} 예산: ${(item.yearlyBudget[latestYear] || 0).toLocaleString()}원</span>
             </div>
           </div>
         `;
@@ -2585,18 +2604,26 @@
       const container = document.getElementById('anaInsightsContainer');
       if (!container) return;
 
+      const numYears = data.numYears || data.years.length;
+      const totalSpent = data.metrics.totalMultiYearSpent || data.metrics.total7YearsSpent || 0;
+      const totalIncome = data.metrics.totalMultiYearIncome || data.metrics.total7YearsIncome || 0;
+      const surplus = totalIncome - totalSpent;
+
       const top1 = data.categoryTrends[0] || { label: '성경학교', totalSpent: 0 };
       const top2 = data.categoryTrends[1] || { label: '달란트잔치', totalSpent: 0 };
       const top2Sum = top1.totalSpent + top2.totalSpent;
-      const top2Pct = Math.round((top2Sum / (data.metrics.total7YearsSpent || 1)) * 1000) / 10;
+      const top2Pct = Math.round((top2Sum / (totalSpent || 1)) * 1000) / 10;
+
+      const latestYear = data.endYear || data.years[data.years.length - 1];
+      const latestBudget = data.annualSummaries.find(a => a.year === latestYear)?.budget || 0;
 
       container.innerHTML = `
         <div class="p-3 rounded-lg border border-amber-200 bg-amber-50/50 flex items-start gap-2.5">
           <i data-lucide="alert-circle" class="w-4 h-4 text-amber-600 shrink-0 mt-0.5"></i>
           <div>
-            <div class="font-bold text-amber-900 mb-0.5">핵심 대형 행사 예산 편중 (33.5% 점유)</div>
+            <div class="font-bold text-amber-900 mb-0.5">핵심 대형 행사 예산 편중 (${top2Pct}% 점유)</div>
             <div class="text-yds-ink-700 leading-relaxed text-[11px]">
-              <strong>${top1.label}</strong> 및 <strong>${top2.label}</strong> 2개 과목이 7개년 전체 실집행의 <strong>${top2Pct}% (${(top2Sum).toLocaleString()}원)</strong>를 차지합니다. 이 두 행사의 사전 계약/조기 예산 통제가 유년부 전체 재정 건전성을 결정합니다.
+              <strong>${top1.label}</strong> 및 <strong>${top2.label}</strong> 2개 과목이 ${numYears}개년 전체 실집행의 <strong>${top2Pct}% (${(top2Sum).toLocaleString()}원)</strong>를 차지합니다. 이 두 행사의 사전 계약/조기 예산 통제가 유년부 전체 재정 건전성을 결정합니다.
             </div>
           </div>
         </div>
@@ -2604,9 +2631,9 @@
         <div class="p-3 rounded-lg border border-indigo-200 bg-indigo-50/50 flex items-start gap-2.5">
           <i data-lucide="trending-up" class="w-4 h-4 text-indigo-600 shrink-0 mt-0.5"></i>
           <div>
-            <div class="font-bold text-indigo-900 mb-0.5">뚜렷한 하반기 계절성 피크 (61.4% 집중)</div>
+            <div class="font-bold text-indigo-900 mb-0.5">뚜렷한 하반기 계절성 피크 (집중 소진 관리)</div>
             <div class="text-yds-ink-700 leading-relaxed text-[11px]">
-              6월(달란트/성경학교준비, 17.1%), 7월(성경학교, 13.1%), 11월(추수감사, 12.0%), 12월(성탄/결산, 19.2%) 등 <strong>하반기 4개 달에 연간 지출의 61.4%가 집중</strong>됩니다. 상반기 잔여 예산을 무리하게 소진하지 않도록 관리가 필요합니다.
+              6월(달란트/성경학교준비), 7월(성경학교), 11월(추수감사), 12월(성탄/결산) 등 <strong>하반기에 연간 지출의 60% 이상이 집중</strong>됩니다. 상반기 잔여 예산을 무리하게 소진하지 않도록 분기별 진도 관리가 필요합니다.
             </div>
           </div>
         </div>
@@ -2614,9 +2641,9 @@
         <div class="p-3 rounded-lg border border-emerald-200 bg-emerald-50/50 flex items-start gap-2.5">
           <i data-lucide="shield-check" class="w-4 h-4 text-emerald-600 shrink-0 mt-0.5"></i>
           <div>
-            <div class="font-bold text-emerald-900 mb-0.5">7개년 연속 안정적 재정 흑자 구조 (+198만원)</div>
+            <div class="font-bold text-emerald-900 mb-0.5">${numYears}개년 누적 재정 ${surplus >= 0 ? '흑자 구조' : '적자 구조'} (${surplus >= 0 ? '+' : ''}${Math.round(surplus / 10000).toLocaleString()}만원)</div>
             <div class="text-yds-ink-700 leading-relaxed text-[11px]">
-              7개년 총 수입 7,506만원 대비 총 지출 7,308만원으로, <strong>누적 198만원의 결산 잉여금</strong>을 기록하여 재정이 매우 안정적으로 관리되고 있습니다.
+              ${numYears}개년 총 수입 ${(Math.round(totalIncome / 10000)).toLocaleString()}만원 대비 총 지출 ${(Math.round(totalSpent / 10000)).toLocaleString()}만원으로, <strong>누적 ${surplus >= 0 ? '+' : ''}${surplus.toLocaleString()}원의 결산 잉여금</strong>을 기록하여 재정이 안정적으로 운용되고 있습니다.
             </div>
           </div>
         </div>
@@ -2624,29 +2651,61 @@
         <div class="p-3 rounded-lg border border-slate-200 bg-slate-50 flex items-start gap-2.5">
           <i data-lucide="check-circle-2" class="w-4 h-4 text-yds-pineTeal-600 shrink-0 mt-0.5"></i>
           <div>
-            <div class="font-bold text-yds-ink-900 mb-0.5">2026년 본예산(900만원) 최적화 권고</div>
+            <div class="font-bold text-yds-ink-900 mb-0.5">${latestYear}년 본예산(${(Math.round(latestBudget / 10000)).toLocaleString()}만원) 최적화 권고</div>
             <div class="text-yds-ink-700 leading-relaxed text-[11px]">
-              2026년 예산 900만원은 7개년 평균 지출(1,044만원) 대비 약 140만원 긴축된 규모입니다. 특히 <strong>H04(간식비, 평균 118만)</strong>와 <strong>G03(비품구입, 평균 60만)</strong>의 조기 소진을 방지하기 위한 월별 예산 통제표 운영을 권장합니다.
+              ${latestYear}년 예산은 ${numYears}개년 연평균 지출(${Math.round(data.metrics.avgAnnualSpent / 10000)}만원)과 비교하여 정밀한 배분이 필요합니다. 특히 간식비 및 비품구입 등의 조기 소진을 방지하기 위한 정기 점검표 운영을 권장합니다.
             </div>
           </div>
         </div>
       `;
     }
 
-    function renderMatrixTable(categories) {
+    function renderMatrixTable(categories, years, latestYear, numYears) {
+      const thead = document.getElementById('anaMatrixThead');
       const tbody = document.getElementById('anaMatrixTableBody');
       if (!tbody) return;
 
-      const histYears = [2019, 2020, 2021, 2022, 2023, 2024, 2025];
+      const activeYears = years && years.length > 0 ? years : [2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026];
+      const currYear = latestYear || activeYears[activeYears.length - 1];
+      const countYears = numYears || activeYears.length;
 
+      // Render Dynamic THEAD
+      if (thead) {
+        const yearThs = activeYears.map(y => `<th class="py-2.5 px-2.5 text-right w-24">${y}실집행</th>`).join('');
+        thead.innerHTML = `
+          <tr class="border-b border-yds-border text-yds-ink-500 font-mono font-medium">
+            <th class="py-2.5 px-3 w-14 text-center">코드</th>
+            <th class="py-2.5 px-3 w-24">분류</th>
+            <th class="py-2.5 px-3 w-36">과목명</th>
+            ${yearThs}
+            <th class="py-2.5 px-3 text-right w-28 bg-amber-50/50 text-amber-900 font-bold">${countYears}개년 연평균</th>
+            <th class="py-2.5 px-3 text-right w-28 bg-emerald-50/50 text-emerald-900 font-bold">${currYear} 예산</th>
+          </tr>
+        `;
+      }
+
+      // Render TBODY Rows
       tbody.innerHTML = categories.map((cat, idx) => {
-        const cells = histYears.map(y => {
+        const cells = activeYears.map(y => {
           const val = cat.yearlySpent[y] || 0;
           return `<td class="py-2.5 px-2.5 text-right font-mono ${val > 0 ? 'text-yds-ink-900' : 'text-yds-ink-300'}">${val > 0 ? val.toLocaleString() : '-'}</td>`;
         }).join('');
 
         const avg = cat.avgSpent;
-        const b2026 = cat.yearlyBudget[2026] || 0;
+        const bLatest = cat.yearlyBudget[currYear] || 0;
+
+        return `
+          <tr class="hover:bg-yds-canvas transition-colors">
+            <td class="py-2.5 px-3 text-center font-mono font-bold text-yds-ink-700 bg-yds-ivory/30">${cat.code}</td>
+            <td class="py-2.5 px-3 text-yds-ink-600">${cat.category}</td>
+            <td class="py-2.5 px-3 font-semibold text-yds-ink-900">${cat.label}</td>
+            ${cells}
+            <td class="py-2.5 px-3 text-right font-mono font-bold bg-amber-50/50 text-amber-900">${avg > 0 ? avg.toLocaleString() : '-'}</td>
+            <td class="py-2.5 px-3 text-right font-mono font-bold bg-emerald-50/50 text-emerald-900">${bLatest > 0 ? bLatest.toLocaleString() : '-'}</td>
+          </tr>
+        `;
+      }).join('');
+    }
 
         return `
           <tr class="hover:bg-yds-canvas transition-colors">
