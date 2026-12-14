@@ -39,7 +39,10 @@ const {
   getMasterCodes,
   saveMasterCodes,
   getMasterCodePassword,
-  setMasterCodePassword
+  setMasterCodePassword,
+  createClaimSignLink,
+  getClaimSignLink,
+  markClaimSignLinkUsed
 } = require('./db');
 
 const app = express();
@@ -1665,6 +1668,44 @@ app.delete('/api/claims/:id', (req, res) => {
   }
 });
 
+function buildApprovalPatch(role, { signerName, signatureData, pin }) {
+  const name = String(signerName || '').trim() || '자필서명';
+  const sig = String(signatureData || '').trim();
+  if (role !== 'submit' && !/^data:image\/(png|jpeg|webp);base64,/.test(sig)) {
+    return { statusCode: 400, error: '자필 서명을 입력해주세요.' };
+  }
+  const pins = getApprovalPins();
+  const requiredPin = role === 'accountant' ? pins.accountantPin
+    : role === 'director' ? pins.directorPin
+    : role === 'minister' ? pins.ministerPin
+    : '';
+  if (requiredPin && String(pin || '').trim() !== requiredPin) {
+    return { statusCode: 403, error: '결재자 PIN이 일치하지 않습니다.' };
+  }
+  const now = new Date().toISOString();
+  if (role === 'submit') return { patch: { status: 'PENDING_ACCOUNTANT', rejectReason: '' } };
+  if (role === 'accountant') return { patch: { accountantName: name, accountantApprovedAt: now, accountantSignature: sig, status: 'PENDING_DIRECTOR', rejectReason: '' } };
+  if (role === 'director') return { patch: { directorName: name, directorApprovedAt: now, directorSignature: sig, status: 'PENDING_MINISTER', rejectReason: '' } };
+  if (role === 'minister') return { patch: { ministerName: name, ministerApprovedAt: now, ministerSignature: sig, status: 'APPROVED', rejectReason: '' } };
+  return { statusCode: 400, error: '유효하지 않은 결재 단계입니다.' };
+}
+
+function buildRejectionPatch(role, { pin, reason }) {
+  const pins = getApprovalPins();
+  const suppliedPin = String(pin || '').trim();
+  const rolePin = role === 'accountant' ? pins.accountantPin
+    : role === 'director' ? pins.directorPin
+    : role === 'minister' ? pins.ministerPin
+    : '';
+  if (rolePin) {
+    if (suppliedPin !== rolePin) return { statusCode: 403, error: '결재자 PIN이 일치하지 않습니다.' };
+  } else if (pins.accountantPin || pins.directorPin || pins.ministerPin) {
+    const validAny = [pins.accountantPin, pins.directorPin, pins.ministerPin].filter(Boolean).includes(suppliedPin);
+    if (!validAny) return { statusCode: 403, error: '반려하려면 결재자 PIN을 입력해주세요.' };
+  }
+  return { patch: { status: 'REJECTED', rejectReason: String(reason || '').trim() || '반려됨' } };
+}
+
 app.post('/api/claims/:id/approve', (req, res) => {
   try {
     const existing = getClaimById(req.params.id);
@@ -1673,35 +1714,9 @@ app.post('/api/claims/:id/approve', (req, res) => {
       return pastYearForbidden(res);
     }
     const { role, signerName, signatureData, pin } = req.body || {};
-    const name = String(signerName || '').trim() || '자필서명';
-    const sig = String(signatureData || '').trim();
-    if (role !== 'submit' && !/^data:image\/(png|jpeg|webp);base64,/.test(sig)) {
-      return res.status(400).json({ success: false, error: '자필 서명을 입력해주세요.' });
-    }
-
-    const pins = getApprovalPins();
-    const requiredPin = role === 'accountant' ? pins.accountantPin
-      : role === 'director' ? pins.directorPin
-      : role === 'minister' ? pins.ministerPin
-      : '';
-    if (requiredPin && String(pin || '').trim() !== requiredPin) {
-      return res.status(403).json({ success: false, error: '결재자 PIN이 일치하지 않습니다.' });
-    }
-
-    const now = new Date().toISOString();
-    let patch = {};
-    if (role === 'submit') {
-      patch = { status: 'PENDING_ACCOUNTANT', rejectReason: '' };
-    } else if (role === 'accountant') {
-      patch = { accountantName: name, accountantApprovedAt: now, accountantSignature: sig, status: 'PENDING_DIRECTOR', rejectReason: '' };
-    } else if (role === 'director') {
-      patch = { directorName: name, directorApprovedAt: now, directorSignature: sig, status: 'PENDING_MINISTER', rejectReason: '' };
-    } else if (role === 'minister') {
-      patch = { ministerName: name, ministerApprovedAt: now, ministerSignature: sig, status: 'APPROVED', rejectReason: '' };
-    } else {
-      return res.status(400).json({ success: false, error: '유효하지 않은 결재 단계입니다.' });
-    }
-    const updated = updateClaim(req.params.id, patch);
+    const result = buildApprovalPatch(role, { signerName, signatureData, pin });
+    if (result.error) return res.status(result.statusCode).json({ success: false, error: result.error });
+    const updated = updateClaim(req.params.id, result.patch);
     res.json({ success: true, data: updated });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -1715,21 +1730,91 @@ app.post('/api/claims/:id/reject', (req, res) => {
     if (isPastYear(existing.fiscalYear) || isPastYear(existing.claimDate)) {
       return pastYearForbidden(res);
     }
-    const pins = getApprovalPins();
-    const role = req.body?.role;
-    const suppliedPin = String(req.body?.pin || '').trim();
-    const rolePin = role === 'accountant' ? pins.accountantPin
-      : role === 'director' ? pins.directorPin
-      : role === 'minister' ? pins.ministerPin
-      : '';
-    if (rolePin) {
-      if (suppliedPin !== rolePin) return res.status(403).json({ success: false, error: '결재자 PIN이 일치하지 않습니다.' });
-    } else if (pins.accountantPin || pins.directorPin || pins.ministerPin) {
-      const validAny = [pins.accountantPin, pins.directorPin, pins.ministerPin].filter(Boolean).includes(suppliedPin);
-      if (!validAny) return res.status(403).json({ success: false, error: '반려하려면 결재자 PIN을 입력해주세요.' });
+    const result = buildRejectionPatch(req.body?.role, { pin: req.body?.pin, reason: req.body?.reason });
+    if (result.error) return res.status(result.statusCode).json({ success: false, error: result.error });
+    const updated = updateClaim(req.params.id, result.patch);
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/claims/:id/sign-link', (req, res) => {
+  try {
+    const existing = getClaimById(req.params.id);
+    if (!existing) return res.status(404).json({ success: false, error: '청구서를 찾을 수 없습니다.' });
+    if (isPastYear(existing.fiscalYear) || isPastYear(existing.claimDate)) {
+      return pastYearForbidden(res);
     }
-    const reason = String(req.body?.reason || '').trim() || '반려됨';
-    const updated = updateClaim(req.params.id, { status: 'REJECTED', rejectReason: reason });
+    const role = String(req.body?.role || '').trim();
+    if (!['accountant', 'director', 'minister'].includes(role)) {
+      return res.status(400).json({ success: false, error: '유효하지 않은 결재 단계입니다.' });
+    }
+    const link = createClaimSignLink(req.params.id, role);
+    res.json({
+      success: true,
+      data: {
+        token: link.token,
+        role: link.role,
+        expiresAt: link.expiresAt,
+        path: `/sign.html?token=${link.token}`
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.get('/api/sign-request/:token', (req, res) => {
+  try {
+    const link = getClaimSignLink(req.params.token);
+    if (!link) return res.status(404).json({ success: false, error: '유효하지 않은 서명 요청 링크입니다.' });
+    if (new Date(link.expiresAt).getTime() < Date.now()) {
+      return res.status(410).json({ success: false, error: '만료된 서명 요청 링크입니다.' });
+    }
+    const claim = getClaimById(link.claimId);
+    if (!claim) return res.status(404).json({ success: false, error: '청구서를 찾을 수 없습니다.' });
+    const pins = getApprovalPins();
+    const rolePin = link.role === 'accountant' ? pins.accountantPin
+      : link.role === 'director' ? pins.directorPin
+      : link.role === 'minister' ? pins.ministerPin
+      : '';
+    res.json({
+      success: true,
+      data: {
+        token: link.token,
+        role: link.role,
+        usedAt: link.usedAt,
+        expiresAt: link.expiresAt,
+        pinRequired: Boolean(rolePin),
+        claim
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/sign-request/:token', (req, res) => {
+  try {
+    const link = getClaimSignLink(req.params.token);
+    if (!link) return res.status(404).json({ success: false, error: '유효하지 않은 서명 요청 링크입니다.' });
+    if (link.usedAt) return res.status(409).json({ success: false, error: '이미 처리된 서명 요청입니다.' });
+    if (new Date(link.expiresAt).getTime() < Date.now()) {
+      return res.status(410).json({ success: false, error: '만료된 서명 요청 링크입니다.' });
+    }
+    const existing = getClaimById(link.claimId);
+    if (!existing) return res.status(404).json({ success: false, error: '청구서를 찾을 수 없습니다.' });
+    if (isPastYear(existing.fiscalYear) || isPastYear(existing.claimDate)) {
+      return pastYearForbidden(res);
+    }
+    const { action = 'approve', signerName, signatureData, pin, reason } = req.body || {};
+    const result = action === 'reject'
+      ? buildRejectionPatch(link.role, { pin, reason })
+      : buildApprovalPatch(link.role, { signerName, signatureData, pin });
+    if (result.error) return res.status(result.statusCode).json({ success: false, error: result.error });
+    const updated = updateClaim(link.claimId, result.patch);
+    markClaimSignLinkUsed(link.token);
     res.json({ success: true, data: updated });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });

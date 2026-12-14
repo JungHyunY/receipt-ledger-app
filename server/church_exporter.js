@@ -354,7 +354,7 @@ function numberToKoreanCurrency(num) {
 async function generateClaimExcel(claim) {
   const workbook = new ExcelJS.Workbook();
   const ws = workbook.addWorksheet('청구서', {
-    pageSetup: { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 1 }
+    pageSetup: { paperSize: 11, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 1 }
   });
 
   ws.columns = [
@@ -432,11 +432,11 @@ async function generateClaimExcel(claim) {
   ws.getRow(3).height = 24;
   ws.getRow(4).height = 48;
 
-  // Row 5: 청구부서
+  // Row 5: 청구부서 (유년부 고정, 중앙정렬)
   ws.mergeCells('A5:F5');
-  ws.getCell('A5').value = `청구부서 : (  ${claim.departmentGroup || '교육'}  )사역원  (  ${claim.departmentName || '유년'}  )${claim.departmentType || '부'}`;
+  ws.getCell('A5').value = `청구부서 : (  ${claim.departmentGroup || '교육'}  )사역원  (  ${claim.departmentName || '유년'}  )부`;
   ws.getCell('A5').font = { name: '맑은 고딕', size: 11, bold: true };
-  ws.getCell('A5').alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+  ws.getCell('A5').alignment = { horizontal: 'center', vertical: 'middle' };
   ws.getRow(5).height = 30;
 
   // Row 6: 일금 + 입금계좌

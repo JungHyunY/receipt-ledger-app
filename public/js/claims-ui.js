@@ -5,6 +5,7 @@
   let budgetSummaryCache = null;
   let activeClaim = null;
   let statusFilter = 'ALL';
+  let printSize = 'half'; // 'half' (A4 1/2 = A5) | 'quarter' (A4 1/4 = A6) | 'a4'
   let approvalPinStatus = { accountantSet: false, directorSet: false, ministerSet: false };
   let sigPadState = { role: '', drawing: false, hasStrokes: false, initialized: false };
 
@@ -61,9 +62,25 @@
     return map[status] || map.DRAFT;
   }
 
+  function getAvailableBudgetItems() {
+    const items = (budgetSummaryCache && Array.isArray(budgetSummaryCache.items))
+      ? budgetSummaryCache.items
+      : [];
+    return items.filter(it => Number(it.remaining || 0) > 0);
+  }
+
+  function formatRemainingPct(it) {
+    const budget = Number(it && it.budgetAmount) || 0;
+    const rem = Number(it && it.remaining) || 0;
+    if (budget <= 0 || rem <= 0) return '0%';
+    const pct = Math.round((rem / budget) * 1000) / 10;
+    return `${pct}%`;
+  }
+
   function createEmptyClaim(year) {
     const y = Number(year) || CURRENT_YEAR;
     const today = new Date().toISOString().split('T')[0];
+    const firstAvail = getAvailableBudgetItems()[0] || { code: 'F02', codeLabel: '교재/공과' };
     return {
       id: null,
       fiscalYear: y,
@@ -76,7 +93,7 @@
       bankName: '카카오',
       bankAccount: '',
       totalAmount: 0,
-      items: [{ code: 'F02', codeLabel: '교재/공과', detail: '', quantity: '', unitPrice: '', amount: 0 }],
+      items: [{ code: firstAvail.code, codeLabel: firstAvail.codeLabel, detail: '', quantity: '', unitPrice: '', amount: 0 }],
       status: 'DRAFT',
       accountantName: '',
       accountantApprovedAt: '',
@@ -212,16 +229,36 @@
   }
 
   function getBudgetOptionsHtml(selectedCode) {
-    const items = (budgetSummaryCache && Array.isArray(budgetSummaryCache.items))
+    const allItems = (budgetSummaryCache && Array.isArray(budgetSummaryCache.items))
       ? budgetSummaryCache.items
       : [];
-    if (items.length === 0) {
+    const availItems = getAvailableBudgetItems();
+
+    if (allItems.length === 0) {
       return `<option value="${selectedCode || 'F02'}">[${selectedCode || 'F02'}] 예산과목</option>`;
     }
-    return items.map(it => {
+
+    const opts = availItems.map(it => {
       const sel = it.code === selectedCode ? 'selected' : '';
-      return `<option value="${it.code}" ${sel}>[${it.code}] ${it.codeLabel} (잔여: ${Number(it.remaining || 0).toLocaleString()}원)</option>`;
-    }).join('');
+      const rem = Number(it.remaining || 0).toLocaleString();
+      const pct = formatRemainingPct(it);
+      return `<option value="${it.code}" ${sel}>[${it.code}] ${it.codeLabel} (잔여: ${rem}원 · ${pct})</option>`;
+    });
+
+    // 기존 저장된 청구서가 이미 잔액 소진된 과목을 선택하고 있으면 드롭다운 선택값 유지를 위해 해당 항목만 보존
+    if (selectedCode && !availItems.some(it => it.code === selectedCode)) {
+      const matched = allItems.find(it => it.code === selectedCode);
+      if (matched) {
+        const rem = Number(matched.remaining || 0).toLocaleString();
+        const pct = formatRemainingPct(matched);
+        opts.unshift(`<option value="${matched.code}" selected>[${matched.code}] ${matched.codeLabel} (잔여: ${rem}원 · ${pct} · 잔액없음)</option>`);
+      }
+    }
+
+    if (opts.length === 0) {
+      return `<option value="">잔여 예산이 남은 과목이 없습니다</option>`;
+    }
+    return opts.join('');
   }
 
   function renderClaimWorkspace() {
@@ -243,8 +280,11 @@
     };
     setVal('claimDateInput', activeClaim.claimDate);
     setVal('claimReceiptDateInput', activeClaim.receiptDate);
-    setVal('claimDeptGroupInput', activeClaim.departmentGroup || '교육');
-    setVal('claimDeptNameInput', activeClaim.departmentName || '유년');
+    activeClaim.departmentGroup = '교육';
+    activeClaim.departmentName = '유년';
+    activeClaim.departmentType = '부';
+    setVal('claimDeptGroupInput', '교육');
+    setVal('claimDeptNameInput', '유년부');
     setVal('claimOfficerInput', activeClaim.disbursementOfficer || '');
     setVal('claimBankNameInput', activeClaim.bankName || '');
     setVal('claimBankAccountInput', activeClaim.bankAccount || '');
@@ -338,7 +378,7 @@
 
   function addItem() {
     if (!activeClaim || isPastYearLocal(activeClaim.fiscalYear)) return;
-    const defaultItem = (budgetSummaryCache && budgetSummaryCache.items && budgetSummaryCache.items[0]) || { code: 'F02', codeLabel: '교재/공과' };
+    const defaultItem = getAvailableBudgetItems()[0] || { code: 'F02', codeLabel: '교재/공과' };
     activeClaim.items.push({ code: defaultItem.code, codeLabel: defaultItem.codeLabel, detail: '', quantity: '', unitPrice: '', amount: 0 });
     renderClaimItemsEditor(false);
     renderA4PrintSheet();
@@ -565,9 +605,11 @@
       ? `<div class="mb-3 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 font-mono">반려 사유: ${activeClaim.rejectReason || '-'}</div>`
       : '';
 
-    const submitBar = (!readOnly && (activeClaim.status === 'DRAFT' || activeClaim.status === 'REJECTED'))
-      ? `<div class="mb-3 flex justify-end"><button onclick="window.ClaimsUI.approveStep('submit')" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-yds-pineTeal-600 hover:bg-yds-pineTeal-700 text-white font-mono">결재 상신하기</button></div>`
+    const refreshBtn = `<button onclick="window.ClaimsUI.loadClaims()" class="px-2.5 py-1.5 text-xs font-mono rounded-lg bg-white hover:bg-yds-canvas text-yds-ink-700 border border-yds-borderStrong">서명 현황 새로고침</button>`;
+    const submitBtn = (!readOnly && (activeClaim.status === 'DRAFT' || activeClaim.status === 'REJECTED'))
+      ? `<button onclick="window.ClaimsUI.approveStep('submit')" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-yds-pineTeal-600 hover:bg-yds-pineTeal-700 text-white font-mono">결재 상신하기</button>`
       : '';
+    const submitBar = `<div class="mb-3 flex flex-wrap items-center justify-end gap-2">${refreshBtn}${submitBtn}</div>`;
 
     panel.innerHTML = rejectBanner + submitBar + `<div class="grid grid-cols-1 sm:grid-cols-3 gap-3">` + steps.map(s => {
       const done = Boolean(s.at);
@@ -590,11 +632,16 @@
               </div>
             </div>
           ` : `
-            <div class="flex items-center gap-1.5">
-              <button ${readOnly ? 'disabled' : ''} onclick="window.ClaimsUI.approveStep('${s.key}')" class="flex-1 px-2.5 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-40 flex items-center justify-center gap-1.5">
-                <span>자필 서명하여 승인</span>
+            <div class="space-y-1.5">
+              <div class="flex items-center gap-1.5">
+                <button ${readOnly ? 'disabled' : ''} onclick="window.ClaimsUI.approveStep('${s.key}')" class="flex-1 px-2.5 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-40 flex items-center justify-center gap-1.5">
+                  <span>자필 서명하여 승인</span>
+                </button>
+                ${activeClaim.id && !readOnly ? `<button onclick="window.ClaimsUI.rejectClaim('${s.key}')" class="px-2.5 py-2 text-xs rounded-lg bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 shrink-0">반려</button>` : ''}
+              </div>
+              <button ${readOnly ? 'disabled' : ''} onclick="window.ClaimsUI.requestSignLink('${s.key}')" class="w-full px-2.5 py-1.5 text-[11px] font-mono font-semibold rounded-lg bg-white hover:bg-yds-ivory text-yds-pineTeal-700 border border-yds-pineTeal-300 disabled:opacity-40">
+                서명요청 링크 복사
               </button>
-              ${activeClaim.id && !readOnly ? `<button onclick="window.ClaimsUI.rejectClaim('${s.key}')" class="px-2.5 py-2 text-xs rounded-lg bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 shrink-0">반려</button>` : ''}
             </div>
           `}
         </div>
@@ -602,14 +649,89 @@
     }).join('') + `</div>`;
   }
 
+  function setPrintSize(size) {
+    if (size === 'half' || size === 'quarter' || size === 'a4') {
+      printSize = size;
+      renderA4PrintSheet();
+    }
+  }
+
+  function applyPrintPageStyle() {
+    let styleEl = document.getElementById('claimDynamicPageStyle');
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = 'claimDynamicPageStyle';
+      document.head.appendChild(styleEl);
+    }
+    if (printSize === 'quarter') {
+      styleEl.textContent = '@media print { @page { size: A6 portrait; margin: 5mm; } }';
+    } else if (printSize === 'half') {
+      styleEl.textContent = '@media print { @page { size: A5 portrait; margin: 7mm; } }';
+    } else {
+      styleEl.textContent = '@media print { @page { size: A4 portrait; margin: 12mm; } }';
+    }
+  }
+
   function renderA4PrintSheet() {
     const sheet = document.getElementById('claimA4PrintSheet');
     if (!sheet || !activeClaim) return;
 
+    applyPrintPageStyle();
+    const isQuarter = printSize === 'quarter';
+    const isHalf = printSize === 'half';
+
+    const cfg = isQuarter
+      ? {
+          wrapCls: 'max-w-[396px] p-3.5 text-[10px]',
+          titleCls: 'text-base tracking-[0.35em] mb-2.5',
+          sigH: 'h-10',
+          lblPy: 'py-0.5 text-[9.5px]',
+          churchCls: 'text-[10.5px] p-1',
+          rowH: 'h-6 text-[10px]',
+          minRows: 5,
+          padCell: 'px-2 py-1',
+          boxPad: 'px-2.5 py-1.5',
+          amtCls: 'text-xs',
+          signMinH: 'min-h-[56px] p-1.5 text-[10px]',
+          stampImgCls: 'max-h-8 max-w-full object-contain mx-auto',
+          footerCls: 'mt-1 text-[10px]',
+        }
+      : isHalf
+        ? {
+            wrapCls: 'max-w-[540px] p-5 text-[11px]',
+            titleCls: 'text-xl tracking-[0.45em] mb-3.5',
+            sigH: 'h-12',
+            lblPy: 'py-1 text-[10.5px]',
+            churchCls: 'text-xs p-1.5',
+            rowH: 'h-7 text-[11px]',
+            minRows: 6,
+            padCell: 'px-2.5 py-1.5',
+            boxPad: 'px-3 py-2',
+            amtCls: 'text-sm',
+            signMinH: 'min-h-[70px] p-2 text-[11px]',
+            stampImgCls: 'max-h-10 max-w-full object-contain mx-auto',
+            footerCls: 'mt-1.5 text-[11px]',
+          }
+        : {
+            wrapCls: 'max-w-[794px] p-6 sm:p-8 text-xs sm:text-sm',
+            titleCls: 'text-2xl sm:text-3xl tracking-[0.5em] mb-5',
+            sigH: 'h-16',
+            lblPy: 'py-1',
+            churchCls: 'text-xs sm:text-sm p-2',
+            rowH: 'h-8',
+            minRows: 7,
+            padCell: 'px-3 py-2',
+            boxPad: 'px-4 py-2.5',
+            amtCls: 'text-base',
+            signMinH: 'min-h-[88px] p-3',
+            stampImgCls: 'max-h-14 max-w-full object-contain mx-auto',
+            footerCls: 'mt-2 text-xs',
+          };
+
     const total = Number(activeClaim.totalAmount) || 0;
     const korAmt = numberToKoreanCurrency(total);
     const items = Array.isArray(activeClaim.items) ? activeClaim.items : [];
-    const minRows = Math.max(7, items.length);
+    const minRows = Math.max(cfg.minRows, items.length);
 
     let rowsHtml = '';
     for (let i = 0; i < minRows; i++) {
@@ -619,92 +741,98 @@
       const up = it && it.unitPrice ? Number(it.unitPrice).toLocaleString() : '';
       const amt = it && (Number(it.amount) || 0) > 0 ? Number(it.amount).toLocaleString() : (it && desc ? '0' : '');
       rowsHtml += `
-        <tr class="h-8 border-t border-slate-800">
-          <td class="px-3 text-left border-r border-slate-800">${desc}</td>
-          <td class="px-2 text-center border-r border-slate-800 font-mono">${qty}</td>
-          <td class="px-2 text-right border-r border-slate-800 font-mono">${up}</td>
-          <td class="px-3 text-right font-mono font-semibold">${amt}</td>
+        <tr class="${cfg.rowH} border-t border-slate-800">
+          <td class="px-2 text-left border-r border-slate-800">${desc}</td>
+          <td class="px-1.5 text-center border-r border-slate-800 font-mono">${qty}</td>
+          <td class="px-1.5 text-right border-r border-slate-800 font-mono">${up}</td>
+          <td class="px-2 text-right font-mono font-semibold">${amt}</td>
         </tr>
       `;
     }
 
     const stamp = (name, sig, at) => {
       if (sig && /^data:image\//.test(sig)) {
-        return `<img src="${sig}" alt="자필서명" class="max-h-14 max-w-full object-contain mx-auto">`;
+        return `<img src="${sig}" alt="자필서명" class="${cfg.stampImgCls}">`;
       }
       return name
         ? `<div class="flex flex-col items-center justify-center leading-tight">
              <span class="font-bold text-slate-900">${name}</span>
-             ${at ? `<span class="mt-0.5 px-1.5 py-0.2 border border-rose-600 text-rose-700 rounded-full text-[9px] font-mono">전자결재</span>` : ''}
+             ${at ? `<span class="mt-0.5 px-1 border border-rose-600 text-rose-700 rounded-full text-[8px] font-mono">전자결재</span>` : ''}
            </div>`
         : '';
     };
 
     sheet.innerHTML = `
-      <div class="bg-white text-slate-900 p-6 sm:p-8 border border-slate-300 rounded-xl shadow-xs max-w-[794px] mx-auto font-sans">
-        <h2 class="text-2xl sm:text-3xl font-extrabold tracking-[0.5em] text-center mb-5">청 구 서</h2>
-        <div class="border-2 border-slate-900 text-xs sm:text-sm">
-          <!-- 상단 결재 / 교회 / 지출원 -->
-          <div class="grid grid-cols-12 border-b border-slate-900">
-            <div class="col-span-6 border-r border-slate-900">
-              <div class="border-b border-slate-900 py-1 text-center font-bold tracking-[0.4em]">결 재</div>
-              <div class="grid grid-cols-3 border-b border-slate-900 text-center font-bold py-1">
-                <div class="border-r border-slate-900">담당회계</div>
-                <div class="border-r border-slate-900">부장</div>
-                <div>사역원장</div>
-              </div>
-              <div class="grid grid-cols-3 text-center h-16">
-                <div class="border-r border-slate-900 flex items-center justify-center p-1">${stamp(activeClaim.accountantName, activeClaim.accountantSignature, activeClaim.accountantApprovedAt)}</div>
-                <div class="border-r border-slate-900 flex items-center justify-center p-1">${stamp(activeClaim.directorName, activeClaim.directorSignature, activeClaim.directorApprovedAt)}</div>
-                <div class="flex items-center justify-center p-1">${stamp(activeClaim.ministerName, activeClaim.ministerSignature, activeClaim.ministerApprovedAt)}</div>
-              </div>
-            </div>
-            <div class="col-span-4 border-r border-slate-900 flex flex-col items-center justify-center text-center p-2 font-bold leading-snug">
-              <div>${activeClaim.fiscalYear || CURRENT_YEAR} 년도</div>
-              <div class="tracking-widest mt-1">수원</div>
-              <div class="tracking-widest">서부교회</div>
-              <div class="mt-1">일반회계</div>
-            </div>
-            <div class="col-span-2 flex flex-col">
-              <div class="border-b border-slate-900 py-1 text-center font-bold">지출원</div>
-              <div class="flex-1 flex items-center justify-center p-1 font-medium">${activeClaim.disbursementOfficer || ''}</div>
-            </div>
-          </div>
+      <div class="bg-white text-slate-900 border border-slate-300 rounded-xl shadow-xs mx-auto font-sans ${cfg.wrapCls}">
+        <h2 class="font-extrabold text-center ${cfg.titleCls}">청 구 서</h2>
+        <div class="border-2 border-slate-900">
+          <!-- 상단 결재 / 교회 / 지출원: 고정 폭 table 격자로 줄맞춤 100% 일치 -->
+          <table class="w-full border-collapse table-fixed border-b border-slate-900">
+            <colgroup>
+              <col style="width:16%;">
+              <col style="width:16%;">
+              <col style="width:16%;">
+              <col style="width:36%;">
+              <col style="width:16%;">
+            </colgroup>
+            <tbody>
+              <tr class="border-b border-slate-900 font-bold text-center bg-slate-50/40">
+                <td colspan="3" class="border-r border-slate-900 ${cfg.lblPy} tracking-[0.35em]">결 재</td>
+                <td rowspan="3" class="border-r border-slate-900 text-center align-middle font-bold leading-snug ${cfg.churchCls}">
+                  <div>${activeClaim.fiscalYear || CURRENT_YEAR} 년도</div>
+                  <div class="tracking-widest mt-0.5">수원 서부교회</div>
+                  <div class="mt-0.5">일반회계</div>
+                </td>
+                <td rowspan="2" class="${cfg.lblPy} align-middle bg-slate-50/40">지출원</td>
+              </tr>
+              <tr class="border-b border-slate-900 font-bold text-center whitespace-nowrap">
+                <td class="border-r border-slate-900 ${cfg.lblPy}">담당회계</td>
+                <td class="border-r border-slate-900 ${cfg.lblPy}">부 장</td>
+                <td class="border-r border-slate-900 ${cfg.lblPy}">사역원장</td>
+              </tr>
+              <tr class="${cfg.sigH} text-center align-middle">
+                <td class="border-r border-slate-900 p-1">${stamp(activeClaim.accountantName, activeClaim.accountantSignature, activeClaim.accountantApprovedAt)}</td>
+                <td class="border-r border-slate-900 p-1">${stamp(activeClaim.directorName, activeClaim.directorSignature, activeClaim.directorApprovedAt)}</td>
+                <td class="border-r border-slate-900 p-1">${stamp(activeClaim.ministerName, activeClaim.ministerSignature, activeClaim.ministerApprovedAt)}</td>
+                <td class="p-1 font-medium">${activeClaim.disbursementOfficer || ''}</td>
+              </tr>
+            </tbody>
+          </table>
 
-          <!-- 청구부서 -->
-          <div class="border-b border-slate-900 px-3 py-2 font-bold">
-            청구부서 : ( <span class="px-3">${activeClaim.departmentGroup || '교육'}</span> )사역원 ( <span class="px-3">${activeClaim.departmentName || '유년'}</span> )${activeClaim.departmentType || '부'}, 팀
+          <!-- 청구부서 (유년부 고정) -->
+          <div class="border-b border-slate-900 ${cfg.padCell} font-bold text-center">
+            청구부서 : ( <span class="px-2">교육</span> )사역원 ( <span class="px-2">유년</span> )부
           </div>
 
           <!-- 일금 & 입금계좌 -->
-          <div class="border-b border-slate-900 p-3">
-            <div class="border border-slate-900 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 max-w-md mx-auto">
+          <div class="border-b border-slate-900 ${cfg.padCell}">
+            <div class="border border-slate-900 ${cfg.boxPad} flex flex-wrap items-center justify-between gap-1 max-w-md mx-auto">
               <span class="font-bold">일금 :</span>
-              <span class="font-mono font-bold text-base">${total.toLocaleString()} <span class="text-xs font-sans font-normal">(${korAmt})</span></span>
+              <span class="font-mono font-bold ${cfg.amtCls}">${total.toLocaleString()} <span class="text-[0.8em] font-sans font-normal">(${korAmt})</span></span>
               <span class="font-bold">원정</span>
             </div>
-            <div class="mt-2.5 px-1 font-medium">
+            <div class="mt-1.5 px-1 font-medium">
               입금계좌 : <span class="font-mono">${activeClaim.bankName || ''} ${activeClaim.bankAccount || ''}</span>
             </div>
           </div>
 
           <!-- 청구합니다 / 영수합니다 -->
           <div class="grid grid-cols-2 border-b border-slate-900 text-center">
-            <div class="border-r border-slate-900 p-3 flex flex-col justify-between min-h-[88px]">
+            <div class="border-r border-slate-900 flex flex-col justify-between ${cfg.signMinH}">
               <div class="font-bold">위 금액을 다음과 같이 청구합니다</div>
-              <div class="font-mono text-sm mt-3">${formatDotDate(activeClaim.claimDate)}</div>
+              <div class="font-mono mt-2">${formatDotDate(activeClaim.claimDate)}</div>
             </div>
-            <div class="p-3 flex flex-col justify-between min-h-[88px]">
+            <div class="flex flex-col justify-between ${cfg.signMinH}">
               <div class="font-bold">위 금액을 정히 영수합니다</div>
-              <div class="font-mono text-sm mt-3">${formatDotDate(activeClaim.receiptDate)}</div>
+              <div class="font-mono mt-2">${formatDotDate(activeClaim.receiptDate)}</div>
             </div>
           </div>
 
           <!-- 청구내용 -->
-          <div class="border-b border-slate-900 py-1.5 text-center font-bold tracking-[0.5em] bg-slate-50">청 구 내 용</div>
-          <table class="w-full border-collapse text-xs sm:text-sm">
+          <div class="border-b border-slate-900 py-1 text-center font-bold tracking-[0.45em] bg-slate-50">청 구 내 용</div>
+          <table class="w-full border-collapse">
             <thead>
-              <tr class="h-8 font-bold text-center bg-slate-50/50">
+              <tr class="${cfg.rowH} font-bold text-center bg-slate-50/50">
                 <th class="border-r border-slate-800 w-[52%]">적 요</th>
                 <th class="border-r border-slate-800 w-[12%]">수 량</th>
                 <th class="border-r border-slate-800 w-[16%]">단 가</th>
@@ -716,7 +844,7 @@
             </tbody>
           </table>
         </div>
-        <div class="mt-2 text-xs font-semibold text-slate-700">* 결재란에 성명을 써주시면 감사하겠습니다</div>
+        <div class="${cfg.footerCls} font-semibold text-slate-700">* 결재란에 성명을 써주시면 감사하겠습니다</div>
       </div>
     `;
   }
@@ -749,7 +877,7 @@
       const claim = activeClaim;
       const wb = new ExcelJS.Workbook();
       const ws = wb.addWorksheet('청구서', {
-        pageSetup: { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 1 }
+        pageSetup: { paperSize: printSize === 'a4' ? 9 : 11, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 1 }
       });
       ws.columns = [{ width: 15 }, { width: 15 }, { width: 15 }, { width: 12 }, { width: 14 }, { width: 18 }];
       const thin = { style: 'thin', color: { argb: 'FF1E293B' } };
@@ -799,9 +927,9 @@
       });
       ws.getRow(2).height = 24; ws.getRow(3).height = 24; ws.getRow(4).height = 48;
       ws.mergeCells('A5:F5');
-      ws.getCell('A5').value = `청구부서 : (  ${claim.departmentGroup || '교육'}  )사역원  (  ${claim.departmentName || '유년'}  )${claim.departmentType || '부'}`;
+      ws.getCell('A5').value = `청구부서 : (  ${claim.departmentGroup || '교육'}  )사역원  (  ${claim.departmentName || '유년'}  )부`;
       ws.getCell('A5').font = { name: '맑은 고딕', size: 11, bold: true };
-      ws.getCell('A5').alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+      ws.getCell('A5').alignment = { horizontal: 'center', vertical: 'middle' };
       ws.getRow(5).height = 30;
       const total = Number(claim.totalAmount) || 0;
       ws.mergeCells('A6:F6');
@@ -928,6 +1056,41 @@
     alert('결재자 PIN 설정이 저장되었습니다.');
   }
 
+  async function requestSignLink(role) {
+    if (!activeClaim) return;
+    if (isPastYearLocal(activeClaim.fiscalYear)) {
+      return alert('지난 연도 청구서는 서명 요청 링크를 발급할 수 없습니다.');
+    }
+    if (!activeClaim.id) {
+      const saved = await saveClaim(true);
+      if (!saved) return;
+    }
+    const res = await fetch(`/api/claims/${activeClaim.id}/sign-link`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role })
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      return alert(json.error || '서명 요청 링크 생성에 실패했습니다.');
+    }
+    const fullUrl = `${window.location.origin}${json.data.path}`;
+    let copied = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(fullUrl);
+        copied = true;
+      }
+    } catch {}
+    const roleLabel = role === 'accountant' ? '담당회계' : role === 'director' ? '부장' : '사역원장';
+    window.prompt(
+      copied
+        ? `[${roleLabel}] 서명 요청 링크가 클립보드에 복사되었습니다. (72시간 유효)`
+        : `[${roleLabel}] 아래 서명 요청 링크를 복사하여 전달하세요. (72시간 유효)`,
+      fullUrl
+    );
+  }
+
   window.ClaimsUI = {
     loadClaims,
     setStatusFilter,
@@ -941,7 +1104,9 @@
     deleteClaim,
     approveStep,
     rejectClaim,
+    requestSignLink,
     printClaimA4,
+    setPrintSize,
     exportClaimExcel,
     openPinModal,
     closePinModal,

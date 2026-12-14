@@ -825,7 +825,11 @@ module.exports = {
   getMasterCodes,
   saveMasterCodes,
   getMasterCodePassword,
-  setMasterCodePassword
+  setMasterCodePassword,
+  ensureClaimSignLinksTable,
+  createClaimSignLink,
+  getClaimSignLink,
+  markClaimSignLinkUsed
 };
 
 function mapClaimRow(r) {
@@ -1039,4 +1043,51 @@ function setMasterCodePassword(pw) {
     INSERT INTO app_settings (key, value, updated_at) VALUES ('master_code_password', ?, ?)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
   `).run(String(pw || '').trim(), now);
+}
+
+function ensureClaimSignLinksTable() {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS claim_sign_links (
+      token TEXT PRIMARY KEY,
+      claim_id TEXT NOT NULL,
+      role TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      used_at TEXT DEFAULT '',
+      created_at TEXT NOT NULL
+    )
+  `);
+}
+
+function createClaimSignLink(claimId, role, ttlHours = 72) {
+  ensureClaimSignLinksTable();
+  const token = require('crypto').randomBytes(16).toString('hex');
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + ttlHours * 3600 * 1000).toISOString();
+  const createdAt = now.toISOString();
+  db.prepare(`
+    INSERT INTO claim_sign_links (token, claim_id, role, expires_at, used_at, created_at)
+    VALUES (?, ?, ?, ?, '', ?)
+  `).run(token, String(claimId), String(role), expiresAt, createdAt);
+  return { token, claimId: String(claimId), role: String(role), expiresAt, usedAt: '', createdAt };
+}
+
+function getClaimSignLink(token) {
+  ensureClaimSignLinksTable();
+  const row = db.prepare(`SELECT * FROM claim_sign_links WHERE token = ?`).get(String(token || '').trim());
+  if (!row) return null;
+  return {
+    token: row.token,
+    claimId: row.claim_id,
+    role: row.role,
+    expiresAt: row.expires_at,
+    usedAt: row.used_at || '',
+    createdAt: row.created_at
+  };
+}
+
+function markClaimSignLinkUsed(token) {
+  ensureClaimSignLinksTable();
+  const now = new Date().toISOString();
+  db.prepare(`UPDATE claim_sign_links SET used_at = ? WHERE token = ?`).run(now, String(token || '').trim());
+  return now;
 }

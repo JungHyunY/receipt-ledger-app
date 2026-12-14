@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>청구서 전자서명 요청 - 수원 서부교회 유년부</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+    canvas#remoteSigCanvas { touch-action: none; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen py-6 px-3 sm:px-6">
+  <main class="max-w-xl mx-auto space-y-4">
+    <header class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs flex items-center justify-between">
+      <div>
+        <div class="text-[11px] font-mono text-slate-500">수원 서부교회 일반회계 · 교육사역원 유년부</div>
+        <h1 class="text-base font-bold text-slate-900 mt-0.5">청구서 서명 요청</h1>
+      </div>
+      <span id="roleBadge" class="px-2.5 py-1 text-xs font-mono font-bold rounded-lg bg-teal-50 text-teal-800 border border-teal-200">확인 중</span>
+    </header>
+
+    <div id="loadingBox" class="bg-white border border-slate-200 rounded-xl p-8 text-center text-sm text-slate-500">
+      청구서 정보를 불러오는 중입니다...
+    </div>
+
+    <div id="errorBox" class="hidden bg-rose-50 border border-rose-200 rounded-xl p-5 text-center space-y-2">
+      <div class="text-sm font-bold text-rose-700" id="errorTitle">서명 요청을 불러올 수 없습니다</div>
+      <p class="text-xs text-rose-600" id="errorDesc"></p>
+    </div>
+
+    <section id="doneBox" class="hidden bg-emerald-50 border border-emerald-200 rounded-xl p-5 text-center space-y-2">
+      <div class="text-sm font-bold text-emerald-800" id="doneTitle">처리가 완료되었습니다</div>
+      <p class="text-xs text-emerald-700" id="doneDesc">서명 데이터가 청구서에 반영되었습니다. 이 창을 닫으셔도 됩니다.</p>
+    </section>
+
+    <section id="claimSummaryBox" class="hidden bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-4">
+      <div class="grid grid-cols-2 gap-2 text-xs bg-slate-50 border border-slate-200 rounded-lg p-3">
+        <div>
+          <span class="text-slate-500 block text-[11px]">청구일자</span>
+          <span id="sumClaimDate" class="font-mono font-semibold text-slate-900">-</span>
+        </div>
+        <div>
+          <span class="text-slate-500 block text-[11px]">청구부서</span>
+          <span class="font-semibold text-slate-900">교육사역원 유년부</span>
+        </div>
+        <div>
+          <span class="text-slate-500 block text-[11px]">지출원</span>
+          <span id="sumOfficer" class="font-semibold text-slate-900">-</span>
+        </div>
+        <div>
+          <span class="text-slate-500 block text-[11px]">입금계좌</span>
+          <span id="sumBank" class="font-mono text-slate-800 break-all">-</span>
+        </div>
+      </div>
+
+      <div class="border border-slate-200 rounded-lg overflow-hidden">
+        <table class="w-full text-xs border-collapse">
+          <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 font-mono">
+            <tr>
+              <th class="py-2 px-2.5 text-left">과목 / 적요</th>
+              <th class="py-2 px-2 text-center w-12">수량</th>
+              <th class="py-2 px-2.5 text-right w-24">금액</th>
+            </tr>
+          </thead>
+          <tbody id="sumItemsBody" class="divide-y divide-slate-100"></tbody>
+          <tfoot class="bg-slate-50 border-t border-slate-200 font-bold">
+            <tr>
+              <td colspan="2" class="py-2 px-2.5 text-right text-slate-600">청구 합계</td>
+              <td id="sumTotal" class="py-2 px-2.5 text-right font-mono text-teal-700">0원</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+
+      <div class="grid grid-cols-3 gap-2 text-center text-[11px]">
+        <div class="p-2 rounded-lg border border-slate-200 bg-slate-50" id="stepCardAccountant">
+          <div class="text-slate-500 font-mono">담당회계</div>
+          <div class="font-bold text-slate-800 mt-0.5" id="stepValAccountant">대기</div>
+        </div>
+        <div class="p-2 rounded-lg border border-slate-200 bg-slate-50" id="stepCardDirector">
+          <div class="text-slate-500 font-mono">부장</div>
+          <div class="font-bold text-slate-800 mt-0.5" id="stepValDirector">대기</div>
+        </div>
+        <div class="p-2 rounded-lg border border-slate-200 bg-slate-50" id="stepCardMinister">
+          <div class="text-slate-500 font-mono">사역원장</div>
+          <div class="font-bold text-slate-800 mt-0.5" id="stepValMinister">대기</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="signFormBox" class="hidden bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-4">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-bold text-slate-900"><span id="signRoleTitle">결재자</span> 자필 서명</h2>
+        <button type="button" onclick="window.RemoteSign.clearCanvas()" class="px-2.5 py-1 text-xs rounded border border-slate-300 text-slate-600 hover:bg-slate-50 font-mono">서명 지우기</button>
+      </div>
+
+      <div class="border-2 border-dashed border-slate-300 rounded-lg bg-white overflow-hidden">
+        <canvas id="remoteSigCanvas" class="w-full h-44 block cursor-crosshair"></canvas>
+      </div>
+      <p class="text-[11px] text-slate-500 -mt-2">위 영역에 손가락 또는 마우스로 서명해주세요.</p>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+        <div>
+          <label class="block text-[11px] font-mono text-slate-600 mb-1">서명자 성명 (선택)</label>
+          <input id="remoteSignerName" type="text" placeholder="미입력 시 자필서명" class="w-full border border-slate-300 rounded-lg px-2.5 py-2">
+        </div>
+        <div id="remotePinWrap" class="hidden">
+          <label class="block text-[11px] font-mono text-slate-600 mb-1">결재자 PIN <span class="text-rose-600">*</span></label>
+          <input id="remoteSignerPin" type="password" inputmode="numeric" placeholder="설정된 PIN 입력" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 font-mono">
+        </div>
+      </div>
+
+      <div id="formErrMsg" class="hidden text-xs text-rose-600 font-semibold bg-rose-50 border border-rose-200 rounded-lg px-3 py-2"></div>
+
+      <div class="flex gap-2 pt-1">
+        <button type="button" id="btnRejectSubmit" onclick="window.RemoteSign.submitReject()" class="px-4 py-2.5 text-xs font-semibold rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50">반려</button>
+        <button type="button" id="btnApproveSubmit" onclick="window.RemoteSign.submitApprove()" class="flex-1 px-4 py-2.5 text-sm font-bold rounded-lg bg-teal-700 hover:bg-teal-800 text-white">서명 완료 및 승인</button>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      const ROLE_LABELS = { accountant: '담당회계', director: '부장', minister: '사역원장' };
+      const params = new URLSearchParams(window.location.search);
+      const token = (params.get('token') || '').trim();
+      let requestData = null;
+      let hasStroke = false;
+      let drawing = false;
+
+      function esc(str) {
+        return String(str || '').replace(/[&<>"']/g, s => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[s]));
+      }
+
+      function showError(title, desc) {
+        document.getElementById('loadingBox').classList.add('hidden');
+        document.getElementById('errorTitle').textContent = title;
+        document.getElementById('errorDesc').textContent = desc || '';
+        document.getElementById('errorBox').classList.remove('hidden');
+      }
+
+      function initCanvas() {
+        const canvas = document.getElementById('remoteSigCanvas');
+        if (!canvas) return;
+        const rect = canvas.getBoundingClientRect();
+        const dpr = Math.max(window.devicePixelRatio || 1, 1);
+        canvas.width = Math.max(300, Math.floor(rect.width * dpr));
+        canvas.height = Math.max(160, Math.floor(rect.height * dpr));
+        const ctx = canvas.getContext('2d');
+        ctx.scale(dpr, dpr);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = 2.6;
+        ctx.strokeStyle = '#0f172a';
+
+        const getPos = (e) => {
+          const r = canvas.getBoundingClientRect();
+          const pt = e.touches && e.touches[0] ? e.touches[0] : e;
+          return { x: pt.clientX - r.left, y: pt.clientY - r.top };
+        };
+
+        const start = (e) => {
+          e.preventDefault();
+          drawing = true;
+          hasStroke = true;
+          const p = getPos(e);
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y);
+        };
+        const move = (e) => {
+          if (!drawing) return;
+          e.preventDefault();
+          const p = getPos(e);
+          ctx.lineTo(p.x, p.y);
+          ctx.stroke();
+        };
+        const end = () => { drawing = false; };
+
+        canvas.addEventListener('pointerdown', start);
+        canvas.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', end);
+        canvas.addEventListener('touchstart', start, { passive: false });
+        canvas.addEventListener('touchmove', move, { passive: false });
+        window.addEventListener('touchend', end);
+      }
+
+      function clearCanvas() {
+        const canvas = document.getElementById('remoteSigCanvas');
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d');
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.restore();
+        hasStroke = false;
+      }
+
+      function renderSummary(data) {
+        const claim = data.claim || {};
+        const roleLabel = ROLE_LABELS[data.role] || data.role;
+        document.getElementById('roleBadge').textContent = `${roleLabel} 결재`;
+        document.getElementById('signRoleTitle').textContent = roleLabel;
+
+        document.getElementById('sumClaimDate').textContent = claim.claimDate || '-';
+        document.getElementById('sumOfficer').textContent = claim.disbursementOfficer || '-';
+        document.getElementById('sumBank').textContent = `${claim.bankName || ''} ${claim.bankAccount || ''}`.trim() || '-';
+        document.getElementById('sumTotal').textContent = `${Number(claim.totalAmount || 0).toLocaleString()}원`;
+
+        const tbody = document.getElementById('sumItemsBody');
+        const items = Array.isArray(claim.items) ? claim.items : [];
+        tbody.innerHTML = items.length ? items.map(it => {
+          const title = it.codeLabel ? `${it.codeLabel}${it.detail ? ' - ' + it.detail : ''}` : (it.detail || '-');
+          return `
+            <tr>
+              <td class="py-2 px-2.5 text-slate-800">${esc(title)}</td>
+              <td class="py-2 px-2 text-center font-mono text-slate-600">${it.quantity ? Number(it.quantity).toLocaleString() : '-'}</td>
+              <td class="py-2 px-2.5 text-right font-mono font-semibold text-slate-900">${Number(it.amount || 0).toLocaleString()}원</td>
+            </tr>
+          `;
+        }).join('') : `<tr><td colspan="3" class="py-4 text-center text-slate-400">항목 없음</td></tr>`;
+
+        const markStep = (elId, name, at) => {
+          const el = document.getElementById(elId);
+          el.textContent = at ? (name || '승인완료') : '대기';
+          if (at) el.className = 'font-bold text-emerald-700 mt-0.5';
+        };
+        markStep('stepValAccountant', claim.accountantName, claim.accountantApprovedAt);
+        markStep('stepValDirector', claim.directorName, claim.directorApprovedAt);
+        markStep('stepValMinister', claim.ministerName, claim.ministerApprovedAt);
+
+        document.getElementById('claimSummaryBox').classList.remove('hidden');
+
+        if (data.usedAt) {
+          document.getElementById('doneTitle').textContent = '이미 서명이 완료된 링크입니다';
+          document.getElementById('doneDesc').textContent = `처리 일시: ${String(data.usedAt).slice(0, 16).replace('T', ' ')}`;
+          document.getElementById('doneBox').classList.remove('hidden');
+          return;
+        }
+
+        if (data.pinRequired) {
+          document.getElementById('remotePinWrap').classList.remove('hidden');
+        }
+        document.getElementById('signFormBox').classList.remove('hidden');
+        setTimeout(initCanvas, 30);
+      }
+
+      async function load() {
+        if (!token) {
+          return showError('서명 토큰이 없습니다', '전달받은 서명 요청 링크 전체를 다시 열어주세요.');
+        }
+        try {
+          const res = await fetch(`/api/sign-request/${encodeURIComponent(token)}`);
+          const json = await res.json();
+          document.getElementById('loadingBox').classList.add('hidden');
+          if (!res.ok || !json.success) {
+            return showError('유효하지 않은 서명 요청', json.error || '링크를 확인할 수 없습니다.');
+          }
+          requestData = json.data;
+          renderSummary(requestData);
+        } catch (err) {
+          showError('네트워크 오류', err.message || '서버와 연결할 수 없습니다.');
+        }
+      }
+
+      function setFormErr(msg) {
+        const el = document.getElementById('formErrMsg');
+        if (!msg) {
+          el.classList.add('hidden');
+          el.textContent = '';
+        } else {
+          el.textContent = msg;
+          el.classList.remove('hidden');
+        }
+      }
+
+      async function submitApprove() {
+        setFormErr('');
+        if (!hasStroke) {
+          return setFormErr('서명란에 자필 서명을 먼저 작성해주세요.');
+        }
+        const canvas = document.getElementById('remoteSigCanvas');
+        const signatureData = canvas.toDataURL('image/png');
+        const signerName = document.getElementById('remoteSignerName').value.trim();
+        const pin = document.getElementById('remoteSignerPin').value.trim();
+        if (requestData && requestData.pinRequired && !pin) {
+          return setFormErr('결재자 PIN을 입력해주세요.');
+        }
+
+        const btn = document.getElementById('btnApproveSubmit');
+        btn.disabled = true;
+        btn.textContent = '전송 중...';
+        try {
+          const res = await fetch(`/api/sign-request/${encodeURIComponent(token)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'approve', signerName, signatureData, pin })
+          });
+          const json = await res.json();
+          if (!res.ok || !json.success) {
+            setFormErr(json.error || '서명 저장에 실패했습니다.');
+            btn.disabled = false;
+            btn.textContent = '서명 완료 및 승인';
+            return;
+          }
+          document.getElementById('signFormBox').classList.add('hidden');
+          document.getElementById('doneTitle').textContent = '서명 및 승인이 완료되었습니다';
+          document.getElementById('doneDesc').textContent = '청구서에 자필 서명이 즉시 반영되었습니다.';
+          document.getElementById('doneBox').classList.remove('hidden');
+          requestData.claim = json.data;
+          requestData.usedAt = new Date().toISOString();
+          renderSummary(requestData);
+        } catch (err) {
+          setFormErr(err.message || '요청 중 오류가 발생했습니다.');
+          btn.disabled = false;
+          btn.textContent = '서명 완료 및 승인';
+        }
+      }
+
+      async function submitReject() {
+        setFormErr('');
+        const reason = window.prompt('반려 사유를 입력해주세요:', '내용 보완 필요');
+        if (reason === null) return;
+        const pin = document.getElementById('remoteSignerPin').value.trim();
+        if (requestData && requestData.pinRequired && !pin) {
+          return setFormErr('반려하려면 결재자 PIN을 입력해주세요.');
+        }
+
+        try {
+          const res = await fetch(`/api/sign-request/${encodeURIComponent(token)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'reject', pin, reason })
+          });
+          const json = await res.json();
+          if (!res.ok || !json.success) {
+            return setFormErr(json.error || '반려 처리에 실패했습니다.');
+          }
+          document.getElementById('signFormBox').classList.add('hidden');
+          document.getElementById('doneTitle').textContent = '청구서가 반려 처리되었습니다';
+          document.getElementById('doneDesc').textContent = `반려 사유: ${reason || '반려됨'}`;
+          document.getElementById('doneBox').classList.remove('hidden');
+        } catch (err) {
+          setFormErr(err.message || '요청 중 오류가 발생했습니다.');
+        }
+      }
+
+      window.RemoteSign = { clearCanvas, submitApprove, submitReject };
+      load();
+    })();
+  </script>
+</body>
+</html>

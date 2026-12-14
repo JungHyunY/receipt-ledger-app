@@ -1596,17 +1596,20 @@ ${digest}`;
       return json({ success: true, data: mapClaimD1(created) });
     }
 
-    const claimActionMatch = path.match(/^\/claims\/([^/]+)\/(approve|reject)$/);
-    if (claimActionMatch && method === 'POST') {
-      await ensureClaimsTableD1();
-      const id = decodeURIComponent(claimActionMatch[1]);
-      const action = claimActionMatch[2];
-      const existingRow = await env.DB.prepare(`SELECT * FROM claims WHERE id = ?`).bind(id).first();
-      if (!existingRow) return json({ success: false, error: '청구서를 찾을 수 없습니다.' }, 404);
-      const existing = mapClaimD1(existingRow);
-      if (isPastYear(existing.fiscalYear) || isPastYear(existing.claimDate)) return pastYearForbidden();
+    const ensureSignLinksTableD1 = async () => {
+      await env.DB.prepare(`
+        CREATE TABLE IF NOT EXISTS claim_sign_links (
+          token TEXT PRIMARY KEY,
+          claim_id TEXT NOT NULL,
+          role TEXT NOT NULL,
+          expires_at TEXT NOT NULL,
+          used_at TEXT DEFAULT '',
+          created_at TEXT NOT NULL
+        )
+      `).run();
+    };
 
-      const b = await request.json();
+    const applyClaimActionD1 = async (id, existing, action, b) => {
       const now = new Date().toISOString();
       const pins = await loadApprovalPinsD1();
       let merged = { ...existing };
@@ -1614,20 +1617,20 @@ ${digest}`;
         const name = String(b.signerName || '').trim() || '자필서명';
         const sig = String(b.signatureData || '').trim();
         if (b.role !== 'submit' && !/^data:image\/(png|jpeg|webp);base64,/.test(sig)) {
-          return json({ success: false, error: '자필 서명을 입력해주세요.' }, 400);
+          return { error: json({ success: false, error: '자필 서명을 입력해주세요.' }, 400) };
         }
         const requiredPin = b.role === 'accountant' ? pins.accountantPin
           : b.role === 'director' ? pins.directorPin
           : b.role === 'minister' ? pins.ministerPin
           : '';
         if (requiredPin && String(b.pin || '').trim() !== requiredPin) {
-          return json({ success: false, error: '결재자 PIN이 일치하지 않습니다.' }, 403);
+          return { error: json({ success: false, error: '결재자 PIN이 일치하지 않습니다.' }, 403) };
         }
         if (b.role === 'submit') { merged.status = 'PENDING_ACCOUNTANT'; merged.rejectReason = ''; }
         else if (b.role === 'accountant') { merged.accountantName = name; merged.accountantApprovedAt = now; merged.accountantSignature = sig; merged.status = 'PENDING_DIRECTOR'; merged.rejectReason = ''; }
         else if (b.role === 'director') { merged.directorName = name; merged.directorApprovedAt = now; merged.directorSignature = sig; merged.status = 'PENDING_MINISTER'; merged.rejectReason = ''; }
         else if (b.role === 'minister') { merged.ministerName = name; merged.ministerApprovedAt = now; merged.ministerSignature = sig; merged.status = 'APPROVED'; merged.rejectReason = ''; }
-        else return json({ success: false, error: '유효하지 않은 결재 단계입니다.' }, 400);
+        else return { error: json({ success: false, error: '유효하지 않은 결재 단계입니다.' }, 400) };
       } else {
         const suppliedPin = String(b.pin || '').trim();
         const rolePin = b.role === 'accountant' ? pins.accountantPin
@@ -1635,10 +1638,10 @@ ${digest}`;
           : b.role === 'minister' ? pins.ministerPin
           : '';
         if (rolePin) {
-          if (suppliedPin !== rolePin) return json({ success: false, error: '결재자 PIN이 일치하지 않습니다.' }, 403);
+          if (suppliedPin !== rolePin) return { error: json({ success: false, error: '결재자 PIN이 일치하지 않습니다.' }, 403) };
         } else if (pins.accountantPin || pins.directorPin || pins.ministerPin) {
           const validAny = [pins.accountantPin, pins.directorPin, pins.ministerPin].filter(Boolean).includes(suppliedPin);
-          if (!validAny) return json({ success: false, error: '반려하려면 결재자 PIN을 입력해주세요.' }, 403);
+          if (!validAny) return { error: json({ success: false, error: '반려하려면 결재자 PIN을 입력해주세요.' }, 403) };
         }
         merged.status = 'REJECTED';
         merged.rejectReason = String(b.reason || '').trim() || '반려됨';
@@ -1652,7 +1655,91 @@ ${digest}`;
         merged.rejectReason, now, id
       ).run();
       const updated = await env.DB.prepare(`SELECT * FROM claims WHERE id = ?`).bind(id).first();
-      return json({ success: true, data: mapClaimD1(updated) });
+      return { data: mapClaimD1(updated) };
+    };
+
+    const claimSignLinkMatch = path.match(/^\/claims\/([^/]+)\/sign-link$/);
+    if (claimSignLinkMatch && method === 'POST') {
+      await ensureClaimsTableD1();
+      await ensureSignLinksTableD1();
+      const id = decodeURIComponent(claimSignLinkMatch[1]);
+      const existingRow = await env.DB.prepare(`SELECT * FROM claims WHERE id = ?`).bind(id).first();
+      if (!existingRow) return json({ success: false, error: '청구서를 찾을 수 없습니다.' }, 404);
+      const existing = mapClaimD1(existingRow);
+      if (isPastYear(existing.fiscalYear) || isPastYear(existing.claimDate)) return pastYearForbidden();
+      const b = await request.json();
+      const role = String(b?.role || '').trim();
+      if (!['accountant', 'director', 'minister'].includes(role)) {
+        return json({ success: false, error: '유효하지 않은 결재 단계입니다.' }, 400);
+      }
+      const token = Array.from(crypto.getRandomValues(new Uint8Array(16))).map(x => x.toString(16).padStart(2, '0')).join('');
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + 72 * 3600 * 1000).toISOString();
+      await env.DB.prepare(`
+        INSERT INTO claim_sign_links (token, claim_id, role, expires_at, used_at, created_at)
+        VALUES (?, ?, ?, ?, '', ?)
+      `).bind(token, id, role, expiresAt, now.toISOString()).run();
+      return json({ success: true, data: { token, role, expiresAt, path: `/sign.html?token=${token}` } });
+    }
+
+    const signRequestMatch = path.match(/^\/sign-request\/([^/]+)$/);
+    if (signRequestMatch) {
+      await ensureClaimsTableD1();
+      await ensureSignLinksTableD1();
+      const token = decodeURIComponent(signRequestMatch[1]).trim();
+      const link = await env.DB.prepare(`SELECT * FROM claim_sign_links WHERE token = ?`).bind(token).first();
+      if (!link) return json({ success: false, error: '유효하지 않은 서명 요청 링크입니다.' }, 404);
+      if (new Date(link.expires_at).getTime() < Date.now()) {
+        return json({ success: false, error: '만료된 서명 요청 링크입니다.' }, 410);
+      }
+      const existingRow = await env.DB.prepare(`SELECT * FROM claims WHERE id = ?`).bind(link.claim_id).first();
+      if (!existingRow) return json({ success: false, error: '청구서를 찾을 수 없습니다.' }, 404);
+      const existing = mapClaimD1(existingRow);
+
+      if (method === 'GET') {
+        const pins = await loadApprovalPinsD1();
+        const rolePin = link.role === 'accountant' ? pins.accountantPin
+          : link.role === 'director' ? pins.directorPin
+          : link.role === 'minister' ? pins.ministerPin
+          : '';
+        return json({
+          success: true,
+          data: {
+            token: link.token,
+            role: link.role,
+            usedAt: link.used_at || '',
+            expiresAt: link.expires_at,
+            pinRequired: Boolean(rolePin),
+            claim: existing
+          }
+        });
+      }
+      if (method === 'POST') {
+        if (link.used_at) return json({ success: false, error: '이미 처리된 서명 요청입니다.' }, 409);
+        if (isPastYear(existing.fiscalYear) || isPastYear(existing.claimDate)) return pastYearForbidden();
+        const b = await request.json();
+        const action = b?.action === 'reject' ? 'reject' : 'approve';
+        const resObj = await applyClaimActionD1(link.claim_id, existing, action, { ...b, role: link.role });
+        if (resObj.error) return resObj.error;
+        await env.DB.prepare(`UPDATE claim_sign_links SET used_at = ? WHERE token = ?`).bind(new Date().toISOString(), token).run();
+        return json({ success: true, data: resObj.data });
+      }
+    }
+
+    const claimActionMatch = path.match(/^\/claims\/([^/]+)\/(approve|reject)$/);
+    if (claimActionMatch && method === 'POST') {
+      await ensureClaimsTableD1();
+      const id = decodeURIComponent(claimActionMatch[1]);
+      const action = claimActionMatch[2];
+      const existingRow = await env.DB.prepare(`SELECT * FROM claims WHERE id = ?`).bind(id).first();
+      if (!existingRow) return json({ success: false, error: '청구서를 찾을 수 없습니다.' }, 404);
+      const existing = mapClaimD1(existingRow);
+      if (isPastYear(existing.fiscalYear) || isPastYear(existing.claimDate)) return pastYearForbidden();
+
+      const b = await request.json();
+      const resObj = await applyClaimActionD1(id, existing, action, b);
+      if (resObj.error) return resObj.error;
+      return json({ success: true, data: resObj.data });
     }
 
     const claimIdMatch = path.match(/^\/claims\/([^/]+)$/);
