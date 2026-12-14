@@ -1388,16 +1388,22 @@ ${digest}`;
           status TEXT DEFAULT 'DRAFT',
           accountant_name TEXT DEFAULT '',
           accountant_approved_at TEXT DEFAULT '',
+          accountant_signature TEXT DEFAULT '',
           director_name TEXT DEFAULT '',
           director_approved_at TEXT DEFAULT '',
+          director_signature TEXT DEFAULT '',
           minister_name TEXT DEFAULT '',
           minister_approved_at TEXT DEFAULT '',
+          minister_signature TEXT DEFAULT '',
           reject_reason TEXT DEFAULT '',
           memo TEXT DEFAULT '',
           created_at TEXT,
           updated_at TEXT
         )
       `).run();
+      try { await env.DB.prepare(`ALTER TABLE claims ADD COLUMN accountant_signature TEXT DEFAULT ''`).run(); } catch {}
+      try { await env.DB.prepare(`ALTER TABLE claims ADD COLUMN director_signature TEXT DEFAULT ''`).run(); } catch {}
+      try { await env.DB.prepare(`ALTER TABLE claims ADD COLUMN minister_signature TEXT DEFAULT ''`).run(); } catch {}
     };
     const mapClaimD1 = (r) => {
       if (!r) return null;
@@ -1419,10 +1425,13 @@ ${digest}`;
         status: r.status || 'DRAFT',
         accountantName: r.accountant_name || '',
         accountantApprovedAt: r.accountant_approved_at || '',
+        accountantSignature: r.accountant_signature || '',
         directorName: r.director_name || '',
         directorApprovedAt: r.director_approved_at || '',
+        directorSignature: r.director_signature || '',
         ministerName: r.minister_name || '',
         ministerApprovedAt: r.minister_approved_at || '',
+        ministerSignature: r.minister_signature || '',
         rejectReason: r.reject_reason || '',
         memo: r.memo || '',
         createdAt: r.created_at || '',
@@ -1535,8 +1544,11 @@ ${digest}`;
       const pins = await loadApprovalPinsD1();
       let merged = { ...existing };
       if (action === 'approve') {
-        const name = String(b.signerName || '').trim();
-        if (b.role !== 'submit' && !name) return json({ success: false, error: '결재자 성명을 입력해주세요.' }, 400);
+        const name = String(b.signerName || '').trim() || '자필서명';
+        const sig = String(b.signatureData || '').trim();
+        if (b.role !== 'submit' && !/^data:image\/(png|jpeg|webp);base64,/.test(sig)) {
+          return json({ success: false, error: '자필 서명을 입력해주세요.' }, 400);
+        }
         const requiredPin = b.role === 'accountant' ? pins.accountantPin
           : b.role === 'director' ? pins.directorPin
           : b.role === 'minister' ? pins.ministerPin
@@ -1545,9 +1557,9 @@ ${digest}`;
           return json({ success: false, error: '결재자 PIN이 일치하지 않습니다.' }, 403);
         }
         if (b.role === 'submit') { merged.status = 'PENDING_ACCOUNTANT'; merged.rejectReason = ''; }
-        else if (b.role === 'accountant') { merged.accountantName = name; merged.accountantApprovedAt = now; merged.status = 'PENDING_DIRECTOR'; merged.rejectReason = ''; }
-        else if (b.role === 'director') { merged.directorName = name; merged.directorApprovedAt = now; merged.status = 'PENDING_MINISTER'; merged.rejectReason = ''; }
-        else if (b.role === 'minister') { merged.ministerName = name; merged.ministerApprovedAt = now; merged.status = 'APPROVED'; merged.rejectReason = ''; }
+        else if (b.role === 'accountant') { merged.accountantName = name; merged.accountantApprovedAt = now; merged.accountantSignature = sig; merged.status = 'PENDING_DIRECTOR'; merged.rejectReason = ''; }
+        else if (b.role === 'director') { merged.directorName = name; merged.directorApprovedAt = now; merged.directorSignature = sig; merged.status = 'PENDING_MINISTER'; merged.rejectReason = ''; }
+        else if (b.role === 'minister') { merged.ministerName = name; merged.ministerApprovedAt = now; merged.ministerSignature = sig; merged.status = 'APPROVED'; merged.rejectReason = ''; }
         else return json({ success: false, error: '유효하지 않은 결재 단계입니다.' }, 400);
       } else {
         const suppliedPin = String(b.pin || '').trim();
@@ -1565,10 +1577,11 @@ ${digest}`;
         merged.rejectReason = String(b.reason || '').trim() || '반려됨';
       }
       await env.DB.prepare(`
-        UPDATE claims SET status=?, accountant_name=?, accountant_approved_at=?, director_name=?, director_approved_at=?, minister_name=?, minister_approved_at=?, reject_reason=?, updated_at=? WHERE id=?
+        UPDATE claims SET status=?, accountant_name=?, accountant_approved_at=?, accountant_signature=?, director_name=?, director_approved_at=?, director_signature=?, minister_name=?, minister_approved_at=?, minister_signature=?, reject_reason=?, updated_at=? WHERE id=?
       `).bind(
-        merged.status, merged.accountantName, merged.accountantApprovedAt,
-        merged.directorName, merged.directorApprovedAt, merged.ministerName, merged.ministerApprovedAt,
+        merged.status, merged.accountantName, merged.accountantApprovedAt, merged.accountantSignature || '',
+        merged.directorName, merged.directorApprovedAt, merged.directorSignature || '',
+        merged.ministerName, merged.ministerApprovedAt, merged.ministerSignature || '',
         merged.rejectReason, now, id
       ).run();
       const updated = await env.DB.prepare(`SELECT * FROM claims WHERE id = ?`).bind(id).first();

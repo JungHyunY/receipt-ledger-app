@@ -1175,6 +1175,34 @@
       </div>
     </div>
 
+    <!-- Handwritten Signature Pad Modal (Touch & Mouse) -->
+    <div id="claimSignatureModal" class="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-2 sm:p-4 hidden z-50">
+      <div class="bg-white border border-yds-borderStrong rounded-t-2xl sm:rounded-2xl max-w-md w-full p-4 sm:p-6 shadow-xl yds-brackets">
+        <div class="flex items-center justify-between mb-3 border-b border-yds-border pb-3">
+          <h3 id="sigModalTitle" class="text-sm font-bold text-yds-ink-900 font-mono flex items-center gap-2">
+            <i data-lucide="pen-tool" class="w-4 h-4 text-emerald-600"></i>
+            <span>자필 전자서명</span>
+          </h3>
+          <button onclick="window.ClaimsUI.closeSignatureModal()" class="text-yds-ink-400 hover:text-yds-ink-900">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+        <p class="text-[11px] text-yds-ink-500 mb-2">아래 서명란에 손가락 또는 마우스로 정자 서명을 작성해주세요.</p>
+        <div class="relative border-2 border-dashed border-yds-borderStrong rounded-xl bg-yds-canvas overflow-hidden">
+          <canvas id="signatureCanvas" width="380" height="170" style="touch-action: none;" class="w-full h-44 cursor-crosshair block bg-white"></canvas>
+          <button type="button" onclick="window.ClaimsUI.clearSignatureCanvas()" class="absolute top-2 right-2 px-2.5 py-1 text-[11px] font-mono rounded bg-white/90 hover:bg-yds-ivory text-yds-ink-700 border border-yds-borderStrong shadow-2xs">다시 쓰기</button>
+        </div>
+        <div id="sigPinGroup" class="mt-3 hidden">
+          <label class="block text-[11px] font-mono font-bold text-amber-700 mb-1">결재자 PIN 확인</label>
+          <input id="sigModalPinInput" type="password" inputmode="numeric" placeholder="설정된 결재자 PIN 입력" class="w-full bg-white border border-amber-300 rounded-lg px-3 py-2 text-xs font-mono">
+        </div>
+        <div class="mt-4 flex justify-end gap-2">
+          <button onclick="window.ClaimsUI.closeSignatureModal()" class="px-4 py-2 rounded-lg bg-yds-ivory text-yds-ink-800 text-xs font-mono border border-yds-border">취소</button>
+          <button onclick="window.ClaimsUI.submitSignatureApproval()" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold font-mono">서명 완료 및 승인</button>
+        </div>
+      </div>
+    </div>
+
   </main>
 
   <!-- ======================================================== -->

@@ -1618,9 +1618,12 @@ app.post('/api/claims/:id/approve', (req, res) => {
     if (isPastYear(existing.fiscalYear) || isPastYear(existing.claimDate)) {
       return pastYearForbidden(res);
     }
-    const { role, signerName, pin } = req.body || {};
-    const name = String(signerName || '').trim();
-    if (role !== 'submit' && !name) return res.status(400).json({ success: false, error: '결재자 성명을 입력해주세요.' });
+    const { role, signerName, signatureData, pin } = req.body || {};
+    const name = String(signerName || '').trim() || '자필서명';
+    const sig = String(signatureData || '').trim();
+    if (role !== 'submit' && !/^data:image\/(png|jpeg|webp);base64,/.test(sig)) {
+      return res.status(400).json({ success: false, error: '자필 서명을 입력해주세요.' });
+    }
 
     const pins = getApprovalPins();
     const requiredPin = role === 'accountant' ? pins.accountantPin
@@ -1636,11 +1639,11 @@ app.post('/api/claims/:id/approve', (req, res) => {
     if (role === 'submit') {
       patch = { status: 'PENDING_ACCOUNTANT', rejectReason: '' };
     } else if (role === 'accountant') {
-      patch = { accountantName: name, accountantApprovedAt: now, status: 'PENDING_DIRECTOR', rejectReason: '' };
+      patch = { accountantName: name, accountantApprovedAt: now, accountantSignature: sig, status: 'PENDING_DIRECTOR', rejectReason: '' };
     } else if (role === 'director') {
-      patch = { directorName: name, directorApprovedAt: now, status: 'PENDING_MINISTER', rejectReason: '' };
+      patch = { directorName: name, directorApprovedAt: now, directorSignature: sig, status: 'PENDING_MINISTER', rejectReason: '' };
     } else if (role === 'minister') {
-      patch = { ministerName: name, ministerApprovedAt: now, status: 'APPROVED', rejectReason: '' };
+      patch = { ministerName: name, ministerApprovedAt: now, ministerSignature: sig, status: 'APPROVED', rejectReason: '' };
     } else {
       return res.status(400).json({ success: false, error: '유효하지 않은 결재 단계입니다.' });
     }

@@ -93,10 +93,13 @@ db.exec(`
     status TEXT DEFAULT 'DRAFT',
     accountant_name TEXT DEFAULT '',
     accountant_approved_at TEXT DEFAULT '',
+    accountant_signature TEXT DEFAULT '',
     director_name TEXT DEFAULT '',
     director_approved_at TEXT DEFAULT '',
+    director_signature TEXT DEFAULT '',
     minister_name TEXT DEFAULT '',
     minister_approved_at TEXT DEFAULT '',
+    minister_signature TEXT DEFAULT '',
     reject_reason TEXT DEFAULT '',
     memo TEXT DEFAULT '',
     created_at TEXT,
@@ -113,6 +116,9 @@ db.exec(`
 // Safe migration for existing local SQLite databases
 try { db.exec(`ALTER TABLE bulletins ADD COLUMN total_score INTEGER DEFAULT 0;`); } catch {}
 try { db.exec(`ALTER TABLE bulletins ADD COLUMN class_stats_json TEXT DEFAULT '[]';`); } catch {}
+try { db.exec(`ALTER TABLE claims ADD COLUMN accountant_signature TEXT DEFAULT '';`); } catch {}
+try { db.exec(`ALTER TABLE claims ADD COLUMN director_signature TEXT DEFAULT '';`); } catch {}
+try { db.exec(`ALTER TABLE claims ADD COLUMN minister_signature TEXT DEFAULT '';`); } catch {}
 
 function getAllReceipts() {
   const query = db.prepare(`SELECT * FROM receipts ORDER BY date ASC, created_at ASC`);
@@ -838,10 +844,13 @@ function mapClaimRow(r) {
     status: r.status || 'DRAFT',
     accountantName: r.accountant_name || '',
     accountantApprovedAt: r.accountant_approved_at || '',
+    accountantSignature: r.accountant_signature || '',
     directorName: r.director_name || '',
     directorApprovedAt: r.director_approved_at || '',
+    directorSignature: r.director_signature || '',
     ministerName: r.minister_name || '',
     ministerApprovedAt: r.minister_approved_at || '',
+    ministerSignature: r.minister_signature || '',
     rejectReason: r.reject_reason || '',
     memo: r.memo || '',
     createdAt: r.created_at || '',
@@ -873,17 +882,19 @@ function insertClaim(data) {
     INSERT INTO claims (
       id, fiscal_year, claim_date, receipt_date, department_group, department_name, department_type,
       disbursement_officer, bank_name, bank_account, total_amount, items_json, status,
-      accountant_name, accountant_approved_at, director_name, director_approved_at,
-      minister_name, minister_approved_at, reject_reason, memo, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      accountant_name, accountant_approved_at, accountant_signature,
+      director_name, director_approved_at, director_signature,
+      minister_name, minister_approved_at, minister_signature,
+      reject_reason, memo, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id, fiscalYear, claimDate, data.receiptDate || '',
     data.departmentGroup || '교육', data.departmentName || '유년', data.departmentType || '부',
     data.disbursementOfficer || '', data.bankName || '', data.bankAccount || '',
     totalAmount, JSON.stringify(items), data.status || 'DRAFT',
-    data.accountantName || '', data.accountantApprovedAt || '',
-    data.directorName || '', data.directorApprovedAt || '',
-    data.ministerName || '', data.ministerApprovedAt || '',
+    data.accountantName || '', data.accountantApprovedAt || '', data.accountantSignature || '',
+    data.directorName || '', data.directorApprovedAt || '', data.directorSignature || '',
+    data.ministerName || '', data.ministerApprovedAt || '', data.ministerSignature || '',
     data.rejectReason || '', data.memo || '', now, now
   );
   return getClaimById(id);
@@ -903,9 +914,9 @@ function updateClaim(id, updates) {
       department_group = ?, department_name = ?, department_type = ?,
       disbursement_officer = ?, bank_name = ?, bank_account = ?,
       total_amount = ?, items_json = ?, status = ?,
-      accountant_name = ?, accountant_approved_at = ?,
-      director_name = ?, director_approved_at = ?,
-      minister_name = ?, minister_approved_at = ?,
+      accountant_name = ?, accountant_approved_at = ?, accountant_signature = ?,
+      director_name = ?, director_approved_at = ?, director_signature = ?,
+      minister_name = ?, minister_approved_at = ?, minister_signature = ?,
       reject_reason = ?, memo = ?, updated_at = ?
     WHERE id = ?
   `).run(
@@ -923,10 +934,13 @@ function updateClaim(id, updates) {
     merged.status || 'DRAFT',
     merged.accountantName || '',
     merged.accountantApprovedAt || '',
+    merged.accountantSignature || '',
     merged.directorName || '',
     merged.directorApprovedAt || '',
+    merged.directorSignature || '',
     merged.ministerName || '',
     merged.ministerApprovedAt || '',
+    merged.ministerSignature || '',
     merged.rejectReason || '',
     merged.memo || '',
     now,

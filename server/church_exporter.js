@@ -406,12 +406,26 @@ async function generateClaimExcel(claim) {
     ws.getCell(addr).alignment = { horizontal: 'center', vertical: 'middle' };
   });
 
-  ws.getCell('A4').value = claim.accountantName ? `${claim.accountantName}\n${claim.accountantApprovedAt ? '(승인)' : ''}` : '';
-  ws.getCell('B4').value = claim.directorName ? `${claim.directorName}\n${claim.directorApprovedAt ? '(승인)' : ''}` : '';
-  ws.getCell('C4').value = claim.ministerName ? `${claim.ministerName}\n${claim.ministerApprovedAt ? '(승인)' : ''}` : '';
-  ['A4', 'B4', 'C4'].forEach(addr => {
-    ws.getCell(addr).font = { name: '맑은 고딕', size: 10 };
-    ws.getCell(addr).alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  const sigEntries = [
+    { col: 0, cell: 'A4', sig: claim.accountantSignature, name: claim.accountantName, at: claim.accountantApprovedAt },
+    { col: 1, cell: 'B4', sig: claim.directorSignature, name: claim.directorName, at: claim.directorApprovedAt },
+    { col: 2, cell: 'C4', sig: claim.ministerSignature, name: claim.ministerName, at: claim.ministerApprovedAt }
+  ];
+  sigEntries.forEach(s => {
+    if (s.sig && /^data:image\/png;base64,/.test(s.sig)) {
+      const b64 = s.sig.split(',')[1];
+      const imgId = workbook.addImage({ base64: b64, extension: 'png' });
+      ws.addImage(imgId, {
+        tl: { col: s.col + 0.12, row: 3.1 },
+        ext: { width: 88, height: 42 },
+        editAs: 'oneCell'
+      });
+      ws.getCell(s.cell).value = '';
+    } else {
+      ws.getCell(s.cell).value = s.name ? `${s.name}\n${s.at ? '(승인)' : ''}` : '';
+    }
+    ws.getCell(s.cell).font = { name: '맑은 고딕', size: 10 };
+    ws.getCell(s.cell).alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
   });
 
   ws.getRow(2).height = 24;

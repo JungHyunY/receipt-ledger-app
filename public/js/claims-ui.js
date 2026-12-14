@@ -6,6 +6,7 @@
   let activeClaim = null;
   let statusFilter = 'ALL';
   let approvalPinStatus = { accountantSet: false, directorSet: false, ministerSet: false };
+  let sigPadState = { role: '', drawing: false, hasStrokes: false, initialized: false };
 
   function isPastYearLocal(val) {
     if (val === null || val === undefined || val === '') return false;
@@ -396,33 +397,130 @@
     await loadClaims();
   }
 
-  async function approveStep(role) {
+  function initSignatureCanvas() {
+    const canvas = document.getElementById('signatureCanvas');
+    if (!canvas || sigPadState.initialized) return;
+    sigPadState.initialized = true;
+    const ctx = canvas.getContext('2d');
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#0f172a';
+
+    const getPos = (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+      const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+      return {
+        x: ((clientX - rect.left) / rect.width) * canvas.width,
+        y: ((clientY - rect.top) / rect.height) * canvas.height
+      };
+    };
+
+    const start = (e) => {
+      e.preventDefault();
+      sigPadState.drawing = true;
+      sigPadState.hasStrokes = true;
+      const p = getPos(e);
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+    };
+    const move = (e) => {
+      if (!sigPadState.drawing) return;
+      e.preventDefault();
+      const p = getPos(e);
+      ctx.lineTo(p.x, p.y);
+      ctx.stroke();
+    };
+    const end = () => { sigPadState.drawing = false; };
+
+    canvas.addEventListener('pointerdown', start);
+    canvas.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+    canvas.addEventListener('touchstart', start, { passive: false });
+    canvas.addEventListener('touchmove', move, { passive: false });
+    canvas.addEventListener('touchend', end);
+  }
+
+  function clearSignatureCanvas() {
+    const canvas = document.getElementById('signatureCanvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    sigPadState.hasStrokes = false;
+  }
+
+  async function openSignatureModal(role) {
     if (!activeClaim) return;
     if (isPastYearLocal(activeClaim.fiscalYear)) return alert('지난 연도 청구서는 결재할 수 없습니다.');
     if (!activeClaim.id) {
       const saved = await saveClaim(true);
       if (!saved) return;
     }
-    let signerName = '';
-    let pin = '';
-    if (role !== 'submit') {
-      const inputEl = document.getElementById(`signerInput_${role}`);
-      signerName = inputEl ? inputEl.value.trim() : '';
-      if (!signerName) return alert('결재자 성명을 입력해주세요.');
-      const pinEl = document.getElementById(`signerPinInput_${role}`);
-      pin = pinEl ? pinEl.value.trim() : '';
-      const pinReq = (role === 'accountant' && approvalPinStatus.accountantSet)
-        || (role === 'director' && approvalPinStatus.directorSet)
-        || (role === 'minister' && approvalPinStatus.ministerSet);
-      if (pinReq && !pin) return alert('설정된 결재자 PIN을 입력해주세요.');
+    initSignatureCanvas();
+    clearSignatureCanvas();
+    sigPadState.role = role;
+
+    const titles = { accountant: '1단계 · 담당회계 자필 서명', director: '2단계 · 부장 자필 서명', minister: '3단계 · 사역원장 자필 서명' };
+    const titleEl = document.getElementById('sigModalTitle');
+    if (titleEl) titleEl.innerText = titles[role] || '자필 전자서명';
+
+    const pinRequired = (role === 'accountant' && approvalPinStatus.accountantSet)
+      || (role === 'director' && approvalPinStatus.directorSet)
+      || (role === 'minister' && approvalPinStatus.ministerSet);
+    const pinGroup = document.getElementById('sigPinGroup');
+    const pinInput = document.getElementById('sigModalPinInput');
+    if (pinGroup) pinGroup.classList.toggle('hidden', !pinRequired);
+    if (pinInput) pinInput.value = '';
+
+    const modal = document.getElementById('claimSignatureModal');
+    if (modal) modal.classList.remove('hidden');
+  }
+
+  function closeSignatureModal() {
+    const modal = document.getElementById('claimSignatureModal');
+    if (modal) modal.classList.add('hidden');
+  }
+
+  async function submitSignatureApproval() {
+    if (!activeClaim || !sigPadState.role) return;
+    if (!sigPadState.hasStrokes) return alert('서명란에 자필 서명을 작성해주세요.');
+    const canvas = document.getElementById('signatureCanvas');
+    const signatureData = canvas ? canvas.toDataURL('image/png') : '';
+    const role = sigPadState.role;
+    const pinRequired = (role === 'accountant' && approvalPinStatus.accountantSet)
+      || (role === 'director' && approvalPinStatus.directorSet)
+      || (role === 'minister' && approvalPinStatus.ministerSet);
+    const pin = document.getElementById('sigModalPinInput')?.value.trim() || '';
+    if (pinRequired && !pin) return alert('설정된 결재자 PIN을 입력해주세요.');
+
+    const res = await fetch(`/api/claims/${activeClaim.id}/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role, signatureData, pin })
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) return alert(json.error || '결재 처리 실패');
+    activeClaim = json.data;
+    closeSignatureModal();
+    await loadClaims();
+  }
+
+  async function approveStep(role) {
+    if (!activeClaim) return;
+    if (isPastYearLocal(activeClaim.fiscalYear)) return alert('지난 연도 청구서는 결재할 수 없습니다.');
+    if (role !== 'submit') return openSignatureModal(role);
+    if (!activeClaim.id) {
+      const saved = await saveClaim(true);
+      if (!saved) return;
     }
     const res = await fetch(`/api/claims/${activeClaim.id}/approve`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ role, signerName, pin })
+      body: JSON.stringify({ role: 'submit' })
     });
     const json = await res.json();
-    if (!res.ok || !json.success) return alert(json.error || '결재 처리 실패');
+    if (!res.ok || !json.success) return alert(json.error || '결재 상신 실패');
     activeClaim = json.data;
     await loadClaims();
   }
@@ -458,9 +556,9 @@
     if (!panel || !activeClaim) return;
 
     const steps = [
-      { key: 'accountant', title: '1단계 · 담당회계', name: activeClaim.accountantName, at: activeClaim.accountantApprovedAt, activeOn: ['DRAFT', 'PENDING_ACCOUNTANT'] },
-      { key: 'director', title: '2단계 · 부장', name: activeClaim.directorName, at: activeClaim.directorApprovedAt, activeOn: ['PENDING_DIRECTOR'] },
-      { key: 'minister', title: '3단계 · 사역원장', name: activeClaim.ministerName, at: activeClaim.ministerApprovedAt, activeOn: ['PENDING_MINISTER'] }
+      { key: 'accountant', title: '1단계 · 담당회계', name: activeClaim.accountantName, sig: activeClaim.accountantSignature, at: activeClaim.accountantApprovedAt, activeOn: ['DRAFT', 'PENDING_ACCOUNTANT'] },
+      { key: 'director', title: '2단계 · 부장', name: activeClaim.directorName, sig: activeClaim.directorSignature, at: activeClaim.directorApprovedAt, activeOn: ['PENDING_DIRECTOR'] },
+      { key: 'minister', title: '3단계 · 사역원장', name: activeClaim.ministerName, sig: activeClaim.ministerSignature, at: activeClaim.ministerApprovedAt, activeOn: ['PENDING_MINISTER'] }
     ];
 
     const rejectBanner = activeClaim.status === 'REJECTED'
@@ -485,20 +583,18 @@
           ${done ? `
             <div class="flex items-center justify-between py-1">
               <div class="inline-flex items-center gap-2">
-                <span class="w-9 h-9 rounded-full border-2 border-rose-600 text-rose-700 font-bold text-xs flex items-center justify-center leading-tight">${s.name}</span>
+                ${s.sig
+                  ? `<img src="${s.sig}" alt="자필서명" class="h-10 w-20 object-contain bg-white border border-emerald-200 rounded px-1">`
+                  : `<span class="w-9 h-9 rounded-full border-2 border-rose-600 text-rose-700 font-bold text-xs flex items-center justify-center leading-tight">${s.name}</span>`}
                 <div class="text-[11px] font-mono text-yds-ink-600">${String(s.at).slice(0, 16).replace('T', ' ')}</div>
               </div>
             </div>
           ` : `
-            <div class="space-y-1.5">
-              <div class="flex items-center gap-1.5">
-                <input id="signerInput_${s.key}" type="text" ${readOnly ? 'disabled' : ''} value="${s.name || ''}" placeholder="성명 입력" class="flex-1 min-w-0 bg-white border border-yds-borderStrong rounded px-2 py-1.5 text-xs">
-                <button ${readOnly ? 'disabled' : ''} onclick="window.ClaimsUI.approveStep('${s.key}')" class="px-2.5 py-1.5 text-xs font-semibold rounded bg-emerald-600 hover:bg-emerald-700 text-white shrink-0 disabled:opacity-40">승인</button>
-                ${activeClaim.id && !readOnly ? `<button onclick="window.ClaimsUI.rejectClaim('${s.key}')" class="px-2 py-1.5 text-xs rounded bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 shrink-0">반려</button>` : ''}
-              </div>
-              ${((s.key === 'accountant' && approvalPinStatus.accountantSet) || (s.key === 'director' && approvalPinStatus.directorSet) || (s.key === 'minister' && approvalPinStatus.ministerSet))
-                ? `<input id="signerPinInput_${s.key}" type="password" inputmode="numeric" ${readOnly ? 'disabled' : ''} placeholder="결재자 PIN 입력" class="w-full bg-white border border-amber-300 rounded px-2 py-1 text-xs font-mono">`
-                : ''}
+            <div class="flex items-center gap-1.5">
+              <button ${readOnly ? 'disabled' : ''} onclick="window.ClaimsUI.approveStep('${s.key}')" class="flex-1 px-2.5 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-40 flex items-center justify-center gap-1.5">
+                <span>자필 서명하여 승인</span>
+              </button>
+              ${activeClaim.id && !readOnly ? `<button onclick="window.ClaimsUI.rejectClaim('${s.key}')" class="px-2.5 py-2 text-xs rounded-lg bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 shrink-0">반려</button>` : ''}
             </div>
           `}
         </div>
@@ -532,12 +628,17 @@
       `;
     }
 
-    const stamp = (name, at) => name
-      ? `<div class="flex flex-col items-center justify-center leading-tight">
-           <span class="font-bold text-slate-900">${name}</span>
-           ${at ? `<span class="mt-0.5 px-1.5 py-0.2 border border-rose-600 text-rose-700 rounded-full text-[9px] font-mono">전자결재</span>` : ''}
-         </div>`
-      : '';
+    const stamp = (name, sig, at) => {
+      if (sig && /^data:image\//.test(sig)) {
+        return `<img src="${sig}" alt="자필서명" class="max-h-14 max-w-full object-contain mx-auto">`;
+      }
+      return name
+        ? `<div class="flex flex-col items-center justify-center leading-tight">
+             <span class="font-bold text-slate-900">${name}</span>
+             ${at ? `<span class="mt-0.5 px-1.5 py-0.2 border border-rose-600 text-rose-700 rounded-full text-[9px] font-mono">전자결재</span>` : ''}
+           </div>`
+        : '';
+    };
 
     sheet.innerHTML = `
       <div class="bg-white text-slate-900 p-6 sm:p-8 border border-slate-300 rounded-xl shadow-xs max-w-[794px] mx-auto font-sans">
@@ -553,9 +654,9 @@
                 <div>사역원장</div>
               </div>
               <div class="grid grid-cols-3 text-center h-16">
-                <div class="border-r border-slate-900 flex items-center justify-center p-1">${stamp(activeClaim.accountantName, activeClaim.accountantApprovedAt)}</div>
-                <div class="border-r border-slate-900 flex items-center justify-center p-1">${stamp(activeClaim.directorName, activeClaim.directorApprovedAt)}</div>
-                <div class="flex items-center justify-center p-1">${stamp(activeClaim.ministerName, activeClaim.ministerApprovedAt)}</div>
+                <div class="border-r border-slate-900 flex items-center justify-center p-1">${stamp(activeClaim.accountantName, activeClaim.accountantSignature, activeClaim.accountantApprovedAt)}</div>
+                <div class="border-r border-slate-900 flex items-center justify-center p-1">${stamp(activeClaim.directorName, activeClaim.directorSignature, activeClaim.directorApprovedAt)}</div>
+                <div class="flex items-center justify-center p-1">${stamp(activeClaim.ministerName, activeClaim.ministerSignature, activeClaim.ministerApprovedAt)}</div>
               </div>
             </div>
             <div class="col-span-4 border-r border-slate-900 flex flex-col items-center justify-center text-center p-2 font-bold leading-snug">
@@ -680,12 +781,21 @@
         ws.getCell(a).font = { name: '맑은 고딕', size: 10, bold: true };
         ws.getCell(a).alignment = { horizontal: 'center', vertical: 'middle' };
       });
-      ws.getCell('A4').value = claim.accountantName ? `${claim.accountantName}\n${claim.accountantApprovedAt ? '(승인)' : ''}` : '';
-      ws.getCell('B4').value = claim.directorName ? `${claim.directorName}\n${claim.directorApprovedAt ? '(승인)' : ''}` : '';
-      ws.getCell('C4').value = claim.ministerName ? `${claim.ministerName}\n${claim.ministerApprovedAt ? '(승인)' : ''}` : '';
-      ['A4', 'B4', 'C4'].forEach(a => {
-        ws.getCell(a).font = { name: '맑은 고딕', size: 10 };
-        ws.getCell(a).alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+      const sigEntries = [
+        { col: 0, cell: 'A4', sig: claim.accountantSignature, name: claim.accountantName, at: claim.accountantApprovedAt },
+        { col: 1, cell: 'B4', sig: claim.directorSignature, name: claim.directorName, at: claim.directorApprovedAt },
+        { col: 2, cell: 'C4', sig: claim.ministerSignature, name: claim.ministerName, at: claim.ministerApprovedAt }
+      ];
+      sigEntries.forEach(s => {
+        if (s.sig && /^data:image\/png;base64,/.test(s.sig)) {
+          const imgId = wb.addImage({ base64: s.sig.split(',')[1], extension: 'png' });
+          ws.addImage(imgId, { tl: { col: s.col + 0.12, row: 3.1 }, ext: { width: 88, height: 42 }, editAs: 'oneCell' });
+          ws.getCell(s.cell).value = '';
+        } else {
+          ws.getCell(s.cell).value = s.name ? `${s.name}\n${s.at ? '(승인)' : ''}` : '';
+        }
+        ws.getCell(s.cell).font = { name: '맑은 고딕', size: 10 };
+        ws.getCell(s.cell).alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
       });
       ws.getRow(2).height = 24; ws.getRow(3).height = 24; ws.getRow(4).height = 48;
       ws.mergeCells('A5:F5');
@@ -835,6 +945,10 @@
     exportClaimExcel,
     openPinModal,
     closePinModal,
-    savePinSettings
+    savePinSettings,
+    openSignatureModal,
+    closeSignatureModal,
+    clearSignatureCanvas,
+    submitSignatureApproval
   };
 })();
