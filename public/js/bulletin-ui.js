@@ -117,6 +117,46 @@
       try {
         const extracted = await window.HwpParser.extractHwpText(file);
         const parsed = window.HwpParser.parseChurchBulletinText(extracted.text, file.name);
+
+        // Hybrid AI fallback: if bulletin format changed and regex missed key fields, ask AI to structure rawText
+        const needsAi = !parsed.sermonTitle || !parsed.scripture || (!parsed.totalOffering && !parsed.totalAttendance) || !(parsed.classStats && parsed.classStats.length);
+        if (needsAi && extracted.text && extracted.text.trim().length > 40) {
+          if (statusEl) statusEl.textContent = `[${i + 1}/${files.length}] 양식 보완을 위한 AI 구조화 파싱 중: ${file.name}`;
+          try {
+            const aiRes = await fetch('/api/bulletins/parse-ai', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ rawText: extracted.text, fileName: file.name })
+            });
+            const aiJson = await aiRes.json().catch(() => ({}));
+            if (aiRes.ok && aiJson.success && aiJson.data) {
+              const ai = aiJson.data;
+              const strPick = (cur, alt) => (cur && String(cur).trim()) ? cur : (alt ? String(alt).trim() : '');
+              const numPick = (cur, alt) => (Number(cur) || 0) > 0 ? Number(cur) : (Number(alt) || 0);
+              parsed.bulletinDate = strPick(parsed.bulletinDate, ai.bulletinDate);
+              parsed.issueNo = strPick(parsed.issueNo, ai.issueNo);
+              parsed.sermonTitle = strPick(parsed.sermonTitle, ai.sermonTitle);
+              parsed.scripture = strPick(parsed.scripture, ai.scripture);
+              parsed.preacher = strPick(parsed.preacher, ai.preacher);
+              parsed.thisWeekActivity = strPick(parsed.thisWeekActivity, ai.thisWeekActivity);
+              parsed.nextWeekActivity = strPick(parsed.nextWeekActivity, ai.nextWeekActivity);
+              parsed.announcements = strPick(parsed.announcements, ai.announcements);
+              parsed.memoryVerse = strPick(parsed.memoryVerse, ai.memoryVerse);
+              parsed.sundayOffering = numPick(parsed.sundayOffering, ai.sundayOffering);
+              parsed.thanksOffering = numPick(parsed.thanksOffering, ai.thanksOffering);
+              parsed.totalOffering = numPick(parsed.totalOffering, ai.totalOffering);
+              parsed.totalEnrolled = numPick(parsed.totalEnrolled, ai.totalEnrolled);
+              parsed.totalAttendance = numPick(parsed.totalAttendance, ai.totalAttendance);
+              parsed.totalScore = numPick(parsed.totalScore, ai.totalScore);
+              if ((!parsed.classStats || parsed.classStats.length === 0) && Array.isArray(ai.classStats) && ai.classStats.length > 0) {
+                parsed.classStats = ai.classStats;
+              }
+            }
+          } catch (aiErr) {
+            console.warn('주보 AI 폴백 생략(정규식 결과 사용):', aiErr.message);
+          }
+        }
+
         if (statusEl) statusEl.textContent = `[${i + 1}/${files.length}] DB 저장 중 (${parsed.bulletinDate} · ${parsed.sermonTitle || file.name})`;
         const res = await fetch('/api/bulletins', {
           method: 'POST',

@@ -1201,6 +1201,49 @@ export async function onRequest(context) {
       return json({ success: true, data: record });
     }
 
+    if (path === '/bulletins/parse-ai' && method === 'POST') {
+      const b = await request.json().catch(() => ({}));
+      const rawText = String(b.rawText || '').trim();
+      const fileName = String(b.fileName || '').trim();
+      if (!rawText) return json({ success: false, error: 'rawText가 필요합니다.' }, 400);
+
+      const cfg = await loadConfig(env);
+      const prompt = `당신은 교회 주보 텍스트 구조화 파서입니다. 주보 양식이 바뀌더라도 아래 원문에서 항목을 찾아 순수 JSON 객체 하나만 반환하세요(마크다운 코드블록 금지).
+파일명: ${fileName}
+출력 스키마:
+{
+  "bulletinDate": "YYYY-MM-DD",
+  "issueNo": "",
+  "sermonTitle": "",
+  "scripture": "",
+  "preacher": "",
+  "thisWeekActivity": "",
+  "nextWeekActivity": "",
+  "announcements": "",
+  "memoryVerse": "",
+  "sundayOffering": 0,
+  "thanksOffering": 0,
+  "totalOffering": 0,
+  "totalEnrolled": 0,
+  "totalAttendance": 0,
+  "totalScore": 0,
+  "classStats": [
+    { "grade": "", "className": "", "teacher": "", "enrolled": 0, "attendance": 0, "score": 0, "isPerfect": false }
+  ]
+}
+원문:
+${rawText.slice(0, 8000)}`;
+
+      try {
+        const txt = await runTextAI(env, cfg, prompt);
+        const match = String(txt || '').match(/\{[\s\S]*\}/);
+        if (!match) throw new Error('AI 응답에서 JSON을 추출하지 못했습니다.');
+        return json({ success: true, data: JSON.parse(match[0]) });
+      } catch (aiErr) {
+        return json({ success: false, error: aiErr.message }, 502);
+      }
+    }
+
     if (path === '/bulletins/recap' && method === 'POST') {
       const body = await request.json().catch(() => ({}));
       const year = parseInt(body.year, 10) || new Date().getFullYear();

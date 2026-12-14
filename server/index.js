@@ -1389,6 +1389,57 @@ app.delete('/api/bulletins/:id', (req, res) => {
   }
 });
 
+app.post('/api/bulletins/parse-ai', async (req, res) => {
+  try {
+    const rawText = String(req.body?.rawText || '').trim();
+    const fileName = String(req.body?.fileName || '').trim();
+    if (!rawText) return res.status(400).json({ success: false, error: 'rawText가 필요합니다.' });
+
+    const prompt = `당신은 교회 주보 텍스트 구조화 파서입니다. 주보 양식이 바뀌더라도 아래 원문에서 항목을 찾아 순수 JSON 객체 하나만 반환하세요(마크다운 코드블록 금지).
+파일명: ${fileName}
+출력 스키마:
+{
+  "bulletinDate": "YYYY-MM-DD",
+  "issueNo": "",
+  "sermonTitle": "",
+  "scripture": "",
+  "preacher": "",
+  "thisWeekActivity": "",
+  "nextWeekActivity": "",
+  "announcements": "",
+  "memoryVerse": "",
+  "sundayOffering": 0,
+  "thanksOffering": 0,
+  "totalOffering": 0,
+  "totalEnrolled": 0,
+  "totalAttendance": 0,
+  "totalScore": 0,
+  "classStats": [
+    { "grade": "", "className": "", "teacher": "", "enrolled": 0, "attendance": 0, "score": 0, "isPerfect": false }
+  ]
+}
+원문:
+${rawText.slice(0, 8000)}`;
+
+    const https = require('https');
+    const agent = new https.Agent({ rejectUnauthorized: false });
+    const aiRes = await axios.post(`${appConfig.ollamaHost}/api/generate`, {
+      model: appConfig.model,
+      prompt,
+      stream: false,
+      format: 'json'
+    }, { timeout: 60000, httpsAgent: agent });
+
+    const txt = String(aiRes.data?.response || '').trim();
+    const match = txt.match(/\{[\s\S]*\}/);
+    if (!match) throw new Error('AI 응답에서 JSON을 추출하지 못했습니다.');
+    const parsed = JSON.parse(match[0]);
+    res.json({ success: true, data: parsed });
+  } catch (err) {
+    res.status(502).json({ success: false, error: err.message });
+  }
+});
+
 app.post('/api/bulletins/recap', async (req, res) => {
   try {
     const { db } = require('./db');
