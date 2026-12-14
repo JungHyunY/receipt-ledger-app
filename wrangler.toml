@@ -1,0 +1,9 @@
+name = "receipt-ledger-app"
+compatibility_date = "2026-01-01"
+pages_build_output_dir = "public"
+
+[[d1_databases]]
+binding = "receipt_ledger_db"
+database_name = "receipt-ledger-db"
+database_id = "6ff5e6a7-acad-44b9-8ab4-542b0a4567af"
+migrations_dir = "migrations"

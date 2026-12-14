@@ -3,11 +3,17 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Yoonikon Receipt Ledger - YDS Tactical Light</title>
+  <title>Yoonikon Receipt Ledger — YDS Light</title>
   <!-- Tailwind Play CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
-  <!-- Lucide Tactical Icons -->
+  <!-- Lucide Icons -->
   <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- Serverless Adapter (PIN Auth + WebP Compression + Client-Side Export) -->
+  <script src="/js/serverless-client.js"></script>
+  <!-- HWP/HWPX Pure-JS Parser & Weekly Bulletin Recap Controller -->
+  <script src="/js/hwp-parser.js"></script>
+  <script src="/js/bulletin-ui.js"></script>
+  <script src="/js/claims-ui.js"></script>
   <!-- Pretendard & JetBrains Mono Fonts -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -60,8 +66,8 @@
   </script>
   <style>
     body { font-family: 'Pretendard', sans-serif; background-color: #FAF8F5; color: #100F0E; }
-    .hud-brackets { position: relative; }
-    .hud-brackets::before {
+    .yds-brackets { position: relative; }
+    .yds-brackets::before {
       content: '';
       position: absolute;
       top: 6px;
@@ -72,7 +78,7 @@
       border-left: 1.5px solid rgba(0, 91, 75, 0.45);
       pointer-events: none;
     }
-    .hud-brackets::after {
+    .yds-brackets::after {
       content: '';
       position: absolute;
       bottom: 6px;
@@ -83,91 +89,120 @@
       border-right: 1.5px solid rgba(0, 91, 75, 0.45);
       pointer-events: none;
     }
+    html, body { max-width: 100vw; overflow-x: hidden; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .overflow-x-auto { -webkit-overflow-scrolling: touch; }
+    @media print {
+      body * { visibility: hidden !important; }
+      #claimA4PrintSheet, #claimA4PrintSheet * { visibility: visible !important; }
+      #claimA4PrintSheet {
+        position: absolute !important;
+        left: 0 !important;
+        top: 0 !important;
+        width: 100% !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+      @page { size: A4 portrait; margin: 12mm; }
+    }
+    @media (max-width: 640px) {
+      table th, table td { white-space: nowrap; }
+      .nav-tab { padding: 0.45rem 0.7rem !important; font-size: 11px !important; }
+    }
   </style>
 </head>
 <body class="min-h-screen flex flex-col selection:bg-yds-pineTeal-500 selection:text-white">
 
-  <!-- Top Tactical HUD Light Header -->
-  <header class="border-b border-yds-border bg-white/95 backdrop-blur-md sticky top-0 z-40 px-6 py-3 flex items-center justify-between shadow-xs">
-    <div class="flex items-center gap-3.5">
-      <div class="w-8 h-8 rounded-lg bg-yds-pineTeal-50 border border-yds-pineTeal-200 flex items-center justify-center text-yds-pineTeal-500 shadow-xs">
+  <!-- Top YDS Light Header -->
+  <header class="border-b border-yds-border bg-white/95 backdrop-blur-md sticky top-0 z-40 px-3 sm:px-6 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-2 shadow-xs">
+    <div class="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
+      <div class="w-8 h-8 rounded-lg bg-yds-pineTeal-50 border border-yds-pineTeal-200 flex items-center justify-center text-yds-pineTeal-500 shadow-xs shrink-0">
         <i data-lucide="plus" class="w-4 h-4"></i>
       </div>
-      <div>
-        <h1 class="text-xs font-bold tracking-wider uppercase text-yds-ink-900 font-mono">
-          YOONIKON // CHURCH-RECEIPT-LEDGER
+      <div class="min-w-0">
+        <h1 class="text-[11px] sm:text-xs font-bold tracking-wider uppercase text-yds-ink-900 font-mono truncate">
+          YOONIKON // RECEIPT-LEDGER
         </h1>
       </div>
     </div>
 
     <!-- Actions & Sync Deck -->
-    <div class="flex items-center gap-2.5">
-      <div id="ollamaStatusBadge" class="flex items-center gap-2 text-xs px-2.5 py-1 rounded-md bg-yds-ivory border border-yds-border text-yds-ink-700 font-mono">
-        <span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
-        <span id="ollamaStatusText">TELEMETRY LINKING...</span>
+    <div class="flex items-center gap-1.5 sm:gap-2.5 flex-wrap">
+      <div id="ollamaStatusBadge" class="flex items-center gap-1.5 text-[11px] sm:text-xs px-2 sm:px-2.5 py-1 rounded-md bg-yds-ivory border border-yds-border text-yds-ink-700 font-mono">
+        <span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse shrink-0"></span>
+        <span id="ollamaStatusText" class="max-w-[110px] sm:max-w-none truncate">LINKING...</span>
       </div>
 
       <!-- Cross-PC Portability (Backup & Restore) -->
-      <button onclick="downloadBackup()" class="px-3 py-1.5 text-xs rounded-md border border-yds-borderStrong bg-white hover:bg-yds-ivory text-yds-ink-800 flex items-center gap-1.5 transition-colors font-mono shadow-xs" title="다른 PC로 이동할 수 있도록 전체 데이터(영수증/예산/수입)를 JSON으로 백업">
+      <button onclick="downloadBackup()" class="px-2 sm:px-3 py-1.5 text-xs rounded-md border border-yds-borderStrong bg-white hover:bg-yds-ivory text-yds-ink-800 flex items-center gap-1.5 transition-colors font-mono shadow-xs" title="전체 데이터 JSON 백업">
         <i data-lucide="hard-drive-download" class="w-3.5 h-3.5 text-yds-pineTeal-600"></i>
-        <span>데이터 백업</span>
+        <span class="hidden sm:inline">데이터 백업</span>
       </button>
       <input type="file" id="restoreFileInput" accept=".json" class="hidden" onchange="handleRestoreUpload(event)">
-      <button onclick="document.getElementById('restoreFileInput').click()" class="px-3 py-1.5 text-xs rounded-md border border-yds-borderStrong bg-white hover:bg-yds-ivory text-yds-ink-800 flex items-center gap-1.5 transition-colors font-mono shadow-xs" title="백업된 JSON 파일로부터 전체 데이터 즉시 복원">
+      <button onclick="document.getElementById('restoreFileInput').click()" class="px-2 sm:px-3 py-1.5 text-xs rounded-md border border-yds-borderStrong bg-white hover:bg-yds-ivory text-yds-ink-800 flex items-center gap-1.5 transition-colors font-mono shadow-xs" title="JSON 백업 복원">
         <i data-lucide="hard-drive-upload" class="w-3.5 h-3.5 text-yds-gold-600"></i>
-        <span>데이터 복원</span>
+        <span class="hidden sm:inline">데이터 복원</span>
       </button>
 
-      <div class="h-4 w-px bg-yds-borderStrong mx-1"></div>
+      <div class="hidden sm:block h-4 w-px bg-yds-borderStrong mx-1"></div>
 
-      <button onclick="openConfigModal()" class="px-3 py-1.5 text-xs rounded-md border border-yds-border bg-white hover:bg-yds-ivory text-yds-ink-800 flex items-center gap-1.5 transition-colors font-mono shadow-xs">
+      <button onclick="openConfigModal()" class="px-2 sm:px-3 py-1.5 text-xs rounded-md border border-yds-border bg-white hover:bg-yds-ivory text-yds-ink-800 flex items-center gap-1.5 transition-colors font-mono shadow-xs" title="AI 설정">
         <i data-lucide="sliders" class="w-3.5 h-3.5 text-yds-pineTeal-500"></i>
-        <span>AI_CONFIG</span>
+        <span class="hidden md:inline">AI_CONFIG</span>
       </button>
-      <button onclick="shutdownApp()" class="px-3 py-1.5 text-xs rounded-md border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 flex items-center gap-1.5 transition-colors font-mono shadow-xs font-semibold" title="프로그램 및 백그라운드 서버 완전 종료">
+      <button id="localShutdownBtn" onclick="shutdownApp()" class="px-2 sm:px-3 py-1.5 text-xs rounded-md border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 flex items-center gap-1.5 transition-colors font-mono shadow-xs font-semibold" title="프로그램 및 백그라운드 서버 완전 종료">
         <i data-lucide="power" class="w-3.5 h-3.5 text-rose-600"></i>
-        <span>앱 종료</span>
+        <span class="hidden sm:inline">앱 종료</span>
       </button>
     </div>
   </header>
 
-  <!-- Navigation View Tabs -->
-  <nav class="bg-white border-b border-yds-border px-6 py-2 flex items-center gap-2">
-    <button onclick="switchView('expenses')" id="navTabExpenses" class="nav-tab px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 font-mono bg-yds-pineTeal-500 text-white shadow-xs">
-      <i data-lucide="receipt" class="w-4 h-4"></i>
-      <span>지출 및 영수증 (EXPENSES)</span>
+  <!-- Navigation View Tabs (Mobile Horizontal Scroll) -->
+  <nav class="bg-white border-b border-yds-border px-3 sm:px-6 py-2 flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar">
+    <button onclick="switchView('expenses')" id="navTabExpenses" class="nav-tab shrink-0 whitespace-nowrap px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 sm:gap-2 font-mono bg-yds-pineTeal-500 text-white shadow-xs">
+      <i data-lucide="receipt" class="w-4 h-4 shrink-0"></i>
+      <span>지출·영수증</span>
     </button>
-    <button onclick="switchView('income')" id="navTabIncome" class="nav-tab px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 font-mono bg-yds-ivory hover:bg-[#EFE8DF] text-yds-ink-700 border border-yds-border transition-colors">
-      <i data-lucide="hand-coins" class="w-4 h-4 text-emerald-600"></i>
-      <span>수입 및 찬조/물품 관리 (INCOME & SPONSORSHIP)</span>
+    <button onclick="switchView('income')" id="navTabIncome" class="nav-tab shrink-0 whitespace-nowrap px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 sm:gap-2 font-mono bg-yds-ivory hover:bg-[#EFE8DF] text-yds-ink-700 border border-yds-border transition-colors">
+      <i data-lucide="hand-coins" class="w-4 h-4 text-emerald-600 shrink-0"></i>
+      <span>수입·찬조</span>
     </button>
-    <button onclick="switchView('budget')" id="navTabBudget" class="nav-tab px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 font-mono bg-yds-ivory hover:bg-[#EFE8DF] text-yds-ink-700 border border-yds-border transition-colors">
-      <i data-lucide="pie-chart" class="w-4 h-4 text-yds-pineTeal-600"></i>
-      <span>연간 예산 및 집행현황 (ANNUAL BUDGET)</span>
+    <button onclick="switchView('budget')" id="navTabBudget" class="nav-tab shrink-0 whitespace-nowrap px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 sm:gap-2 font-mono bg-yds-ivory hover:bg-[#EFE8DF] text-yds-ink-700 border border-yds-border transition-colors">
+      <i data-lucide="pie-chart" class="w-4 h-4 text-yds-pineTeal-600 shrink-0"></i>
+      <span>연간 예산</span>
     </button>
-    <button onclick="switchView('planner')" id="navTabPlanner" class="nav-tab px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 font-mono bg-yds-ivory hover:bg-[#EFE8DF] text-yds-ink-700 border border-yds-border transition-colors">
-      <i data-lucide="trending-up" class="w-4 h-4 text-amber-600"></i>
-      <span>차년도 예산안 기획 (NEXT YEAR PLAN)</span>
+    <button onclick="switchView('planner')" id="navTabPlanner" class="nav-tab shrink-0 whitespace-nowrap px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 sm:gap-2 font-mono bg-yds-ivory hover:bg-[#EFE8DF] text-yds-ink-700 border border-yds-border transition-colors">
+      <i data-lucide="trending-up" class="w-4 h-4 text-amber-600 shrink-0"></i>
+      <span>차년도 기획</span>
     </button>
-    <button onclick="switchView('analytics')" id="navTabAnalytics" class="nav-tab px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 font-mono bg-yds-ivory hover:bg-[#EFE8DF] text-yds-ink-700 border border-yds-border transition-colors">
-      <i data-lucide="bar-chart-3" class="w-4 h-4 text-indigo-600"></i>
-      <span id="navAnalyticsTabTitle">다개년 통계 및 결산 분석 (ANALYTICS & AUDIT)</span>
+    <button onclick="switchView('analytics')" id="navTabAnalytics" class="nav-tab shrink-0 whitespace-nowrap px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 sm:gap-2 font-mono bg-yds-ivory hover:bg-[#EFE8DF] text-yds-ink-700 border border-yds-border transition-colors">
+      <i data-lucide="bar-chart-3" class="w-4 h-4 text-indigo-600 shrink-0"></i>
+      <span id="navAnalyticsTabTitle">다개년 통계</span>
+    </button>
+    <button onclick="switchView('bulletins')" id="navTabBulletins" class="nav-tab shrink-0 whitespace-nowrap px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 sm:gap-2 font-mono bg-yds-ivory hover:bg-[#EFE8DF] text-yds-ink-700 border border-yds-border transition-colors">
+      <i data-lucide="file-text" class="w-4 h-4 text-yds-pineTeal-500 shrink-0"></i>
+      <span>주보 &amp; Recap</span>
+    </button>
+    <button onclick="switchView('claims')" id="navTabClaims" class="nav-tab shrink-0 whitespace-nowrap px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 sm:gap-2 font-mono bg-yds-ivory hover:bg-[#EFE8DF] text-yds-ink-700 border border-yds-border transition-colors">
+      <i data-lucide="file-check-2" class="w-4 h-4 text-emerald-600 shrink-0"></i>
+      <span>청구서·전자결재</span>
     </button>
   </nav>
 
   <!-- Main Container -->
-  <main class="flex-1 max-w-7xl w-full mx-auto p-6 flex flex-col gap-6">
+  <main class="flex-1 max-w-7xl w-full mx-auto p-3 sm:p-6 flex flex-col gap-4 sm:gap-6">
 
     <!-- ======================================================== -->
     <!-- VIEW 1: EXPENSES & RECEIPTS                              -->
     <!-- ======================================================== -->
     <div id="viewExpenses" class="space-y-6">
-      <!-- Full-Width Receipt Ingestion HUD -->
-      <div class="bg-white border border-yds-border rounded-xl p-5 shadow-xs hud-brackets">
-        <div class="flex items-center justify-between mb-3">
-          <h2 class="text-xs font-bold uppercase tracking-wider text-yds-ink-800 flex items-center gap-2 font-mono">
-            <i data-lucide="radio" class="w-4 h-4 text-yds-pineTeal-500"></i>
-            RECEIPT TELEMETRY INGESTION (영수증 일괄 파싱 및 입력)
+      <!-- Full-Width Receipt Ingestion Panel -->
+      <div class="bg-white border border-yds-border rounded-xl p-4 sm:p-5 shadow-xs yds-brackets">
+        <div class="flex items-center justify-between gap-2 mb-3">
+          <h2 class="text-xs font-bold tracking-tight text-yds-ink-800 flex items-center gap-2">
+            <i data-lucide="scan-line" class="w-4 h-4 text-yds-pineTeal-500"></i>
+            영수증 일괄 파싱 및 입력
           </h2>
           <span id="receiptCountBadge" class="text-xs font-mono px-2.5 py-1 rounded bg-yds-ivory text-yds-ink-700 border border-yds-border font-medium">0 건 등록</span>
         </div>
@@ -191,7 +226,7 @@
         </div>
       </div>
 
-      <!-- Live Budget HUD Banner (실시간 1년 예산 집행 현황 & 빠른 입력) -->
+      <!-- Live Budget Summary Banner (실시간 1년 예산 집행 현황 & 빠른 입력) -->
       <div id="liveBudgetBanner" class="bg-white border border-yds-border rounded-xl p-4 shadow-xs flex flex-wrap items-center justify-between gap-4">
         <div class="flex items-center gap-3">
           <div class="w-9 h-9 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600 shadow-2xs">
@@ -223,20 +258,20 @@
         </div>
       </div>
 
-      <!-- Receipts Data Grid HUD (Light Craft Table) -->
+      <!-- Receipts Data Grid -->
       <div class="bg-white border border-yds-border rounded-xl overflow-hidden shadow-xs flex flex-col">
-        <div class="px-5 py-3 border-b border-yds-border flex flex-wrap items-center justify-between gap-3 bg-yds-canvas">
-          <div class="flex items-center gap-3">
-            <h3 class="text-xs font-bold uppercase tracking-wider text-yds-ink-800 flex items-center gap-2 font-mono">
-              <i data-lucide="activity" class="w-4 h-4 text-yds-pineTeal-500"></i>
-              TELEMETRY DATA GRID (지출 증빙 내역)
+        <div class="px-4 sm:px-5 py-3 border-b border-yds-border flex flex-wrap items-center justify-between gap-3 bg-yds-canvas">
+          <div class="flex items-center gap-3 flex-wrap">
+            <h3 class="text-xs font-bold tracking-tight text-yds-ink-800 flex items-center gap-2">
+              <i data-lucide="receipt" class="w-4 h-4 text-yds-pineTeal-500"></i>
+              지출 증빙 내역
             </h3>
             <span id="totalSummaryText" class="text-xs font-mono font-semibold text-yds-pineTeal-600">총 0건 | 합계: 0원</span>
           </div>
           
-          <!-- Tactical Export Actions -->
-          <div class="flex items-center gap-2">
-            <button onclick="addManualRow()" class="px-3 py-1.5 text-xs rounded-lg bg-white hover:bg-yds-ivory text-yds-ink-800 border border-yds-borderStrong flex items-center gap-1.5 font-mono shadow-xs" title="새로운 영수증 행을 직접 수기 입력">
+          <!-- Export Actions -->
+          <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+            <button id="btnAddManualRow" onclick="addManualRow()" class="px-3 py-1.5 text-xs rounded-lg bg-white hover:bg-yds-ivory text-yds-ink-800 border border-yds-borderStrong flex items-center gap-1.5 font-mono shadow-xs disabled:opacity-40 disabled:cursor-not-allowed" title="새로운 영수증 행을 직접 수기 입력">
               <i data-lucide="plus" class="w-3.5 h-3.5 text-yds-pineTeal-600"></i>
               <span>수기 행 추가</span>
             </button>
@@ -269,8 +304,8 @@
             <div class="flex items-center gap-1.5 shrink-0">
               <span class="text-xs font-mono font-medium text-yds-ink-600">연도:</span>
               <select id="expenseYearSelect" onchange="setExpenseYearFilter(this.value)" class="bg-white border border-yds-borderStrong rounded-lg px-2.5 py-1 text-xs text-yds-ink-900 font-mono font-bold focus:outline-none focus:border-yds-pineTeal-500 shadow-2xs">
-                <option value="ALL" selected>전체 연도</option>
-                <option value="2026">2026년</option>
+                <option value="ALL">전체 연도</option>
+                <option value="2026" selected>2026년</option>
                 <option value="2025">2025년</option>
                 <option value="2024">2024년</option>
                 <option value="2023">2023년</option>
@@ -376,8 +411,8 @@
             <div class="flex items-center gap-1.5 shrink-0 mr-1">
               <span class="text-xs font-mono font-medium text-yds-ink-600">연도:</span>
               <select id="incomeYearSelect" onchange="setIncomeYearFilter(this.value)" class="bg-white border border-yds-borderStrong rounded-lg px-2.5 py-1 text-xs text-yds-ink-900 font-mono font-bold focus:outline-none focus:border-yds-pineTeal-500 shadow-2xs">
-                <option value="ALL" selected>전체 연도</option>
-                <option value="2026">2026년</option>
+                <option value="ALL">전체 연도</option>
+                <option value="2026" selected>2026년</option>
                 <option value="2025">2025년</option>
                 <option value="2024">2024년</option>
                 <option value="2023">2023년</option>
@@ -393,7 +428,7 @@
             <button onclick="setIncomeFilter('CASH')" id="incFilterCash" class="px-3 py-1.5 text-xs font-mono rounded-lg border bg-white hover:bg-yds-ivory text-yds-ink-700 border-yds-border">금전 수입</button>
             <button onclick="setIncomeFilter('KIND')" id="incFilterKind" class="px-3 py-1.5 text-xs font-mono rounded-lg border bg-white hover:bg-yds-ivory text-yds-ink-700 border-yds-border">찬조 물품(비금전)</button>
             <div class="h-4 w-px bg-yds-borderStrong mx-1"></div>
-            <button onclick="openIncomeModal()" class="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-700 flex items-center gap-1.5 font-mono shadow-xs">
+            <button id="btnOpenIncomeModal" onclick="openIncomeModal()" class="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-700 flex items-center gap-1.5 font-mono shadow-xs disabled:opacity-40 disabled:cursor-not-allowed">
               <i data-lucide="plus-circle" class="w-3.5 h-3.5"></i>
               <span>+ 수입/찬조 등록</span>
             </button>
@@ -455,12 +490,12 @@
             <option value="2020">2020년도 예산</option>
             <option value="2019">2019년도 예산</option>
           </select>
-          <button onclick="openTotalBudgetModal()" class="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-700 flex items-center gap-1.5 font-mono shadow-xs" title="1년 총 예산액(예: 900만원)을 한 번에 입력하고 비율별 자동 배분">
+          <button id="btnBudgetTotalModal" onclick="openTotalBudgetModal()" class="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-700 flex items-center gap-1.5 font-mono shadow-xs disabled:opacity-40 disabled:cursor-not-allowed" title="1년 총 예산액(예: 900만원)을 한 번에 입력하고 비율별 자동 배분">
             <i data-lucide="coins" class="w-3.5 h-3.5"></i>
             <span>1년 총 예산 일괄입력</span>
           </button>
           <input type="file" id="budgetExcelInput" accept=".xlsx" class="hidden" onchange="handleBudgetExcelUpload(event)">
-          <button onclick="document.getElementById('budgetExcelInput').click()" class="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-white hover:bg-yds-ivory text-yds-ink-800 border border-yds-borderStrong flex items-center gap-1.5 font-mono shadow-xs" title="작성된 엑셀 파일(.xlsx)을 업로드하여 해당 연도 예산 일괄 불러오기/갱신">
+          <button id="btnBudgetExcelImport" onclick="document.getElementById('budgetExcelInput').click()" class="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-white hover:bg-yds-ivory text-yds-ink-800 border border-yds-borderStrong flex items-center gap-1.5 font-mono shadow-xs disabled:opacity-40 disabled:cursor-not-allowed" title="작성된 엑셀 파일(.xlsx)을 업로드하여 해당 연도 예산 일괄 불러오기/갱신">
             <i data-lucide="file-up" class="w-3.5 h-3.5 text-yds-gold-600"></i>
             <span>예산 엑셀 가져오기</span>
           </button>
@@ -468,7 +503,7 @@
             <i data-lucide="file-down" class="w-3.5 h-3.5 text-yds-pineTeal-600"></i>
             <span>예산 엑셀 내보내기</span>
           </button>
-          <button onclick="saveAllBudgets()" class="px-4 py-1.5 text-xs font-semibold rounded-lg bg-yds-pineTeal-500 hover:bg-yds-pineTeal-600 text-white border border-yds-pineTeal-700 flex items-center gap-1.5 font-mono shadow-xs">
+          <button id="btnSaveAllBudgets" onclick="saveAllBudgets()" class="px-4 py-1.5 text-xs font-semibold rounded-lg bg-yds-pineTeal-500 hover:bg-yds-pineTeal-600 text-white border border-yds-pineTeal-700 flex items-center gap-1.5 font-mono shadow-xs disabled:opacity-40 disabled:cursor-not-allowed">
             <i data-lucide="save" class="w-3.5 h-3.5"></i>
             <span>예산 변경사항 저장</span>
           </button>
@@ -517,7 +552,7 @@
                 <th class="py-2.5 px-3 w-16 text-center">CODE</th>
                 <th class="py-2.5 px-3 w-44">과목명</th>
                 <th class="py-2.5 px-3 w-28">분류</th>
-                <th class="py-2.5 px-3 w-32 text-right">배정 예산 (원)</th>
+                <th class="py-2.5 px-3 w-36 text-right">배정 예산 (만원)</th>
                 <th class="py-2.5 px-3 w-28 text-right">실집행액</th>
                 <th class="py-2.5 px-3 w-28 text-right">잔여액</th>
                 <th class="py-2.5 px-3 w-32">소진율 (%)</th>
@@ -537,7 +572,7 @@
     <!-- ======================================================== -->
     <div id="viewPlanner" class="hidden space-y-6">
       <!-- Planner Parameters Card -->
-      <div class="bg-white border border-yds-border rounded-xl p-5 shadow-xs hud-brackets">
+      <div class="bg-white border border-yds-border rounded-xl p-5 shadow-xs yds-brackets">
         <div class="flex items-center justify-between mb-3 border-b border-yds-border pb-3">
           <div class="flex items-center gap-3">
             <div class="w-9 h-9 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600">
@@ -636,7 +671,7 @@
                 <th class="py-2.5 px-3 w-28">분류</th>
                 <th class="py-2.5 px-3 w-28 text-right">올해 예산</th>
                 <th class="py-2.5 px-3 w-28 text-right">올해 실집행액</th>
-                <th class="py-2.5 px-3 w-32 text-right">차년도 제안 예산(원)</th>
+                <th class="py-2.5 px-3 w-36 text-right">차년도 제안 예산(만원)</th>
                 <th class="py-2.5 px-3 w-24 text-right">증감액</th>
                 <th class="py-2.5 px-3 w-20 text-right">증감률</th>
                 <th class="py-2.5 px-3">산출 근거 / 비고</th>
@@ -793,6 +828,353 @@
       </div>
     </div>
 
+    <!-- ======================================================== -->
+    <!-- VIEW 6: WEEKLY BULLETINS ARCHIVE & MINISTRY RECAP        -->
+    <!-- ======================================================== -->
+    <div id="viewBulletins" class="space-y-6 hidden">
+      <!-- Upload & Search Bar -->
+      <div class="bg-white border border-yds-borderStrong rounded-xl p-5 shadow-xs">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4">
+          <div>
+            <h2 class="text-base font-bold text-yds-ink-900">주보 아카이브 & 사역 Recap</h2>
+            <p class="text-xs text-yds-ink-500 mt-0.5">매주 발행되는 .hwp / .hwpx 주보를 브라우저에서 즉시 파싱하여 설교·활동·출석·헌금 내역을 자동 저장합니다.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="bulletinFilterYear" onchange="BulletinUI.loadBulletins()" class="bg-yds-canvas border border-yds-borderStrong rounded-lg px-3 py-1.5 text-xs font-mono">
+              <option value="ALL">전체 연도</option>
+              <option value="2026" selected>2026년</option>
+            </select>
+            <input id="bulletinSearchInput" type="text" placeholder="설교·활동·광고 검색..." oninput="BulletinUI.loadBulletins()" class="bg-yds-canvas border border-yds-borderStrong rounded-lg px-3 py-1.5 text-xs w-40 sm:w-44" />
+          </div>
+        </div>
+
+        <label for="bulletinFileInput" class="block border-2 border-dashed border-yds-borderStrong hover:border-yds-pineTeal-500 rounded-xl p-5 text-center cursor-pointer bg-yds-canvas transition-colors">
+          <input id="bulletinFileInput" type="file" accept=".hwp,.hwpx" multiple class="hidden" onchange="BulletinUI.handleHwpFiles(this.files); this.value='';" />
+          <div class="text-xs font-semibold text-yds-ink-800">주보 파일(.hwp / .hwpx) 클릭하여 업로드 (여러 주 일괄 선택 가능)</div>
+          <div class="text-[11px] text-yds-ink-500 mt-1 font-mono">브라우저에서 텍스트만 추출(0ms · 0원) · 개인 전화번호 자동 마스킹</div>
+        </label>
+        <div id="bulletinUploadStatus" class="hidden mt-3 px-3 py-2 rounded-lg bg-yds-pineTeal-50 border border-yds-pineTeal-200 text-xs font-mono text-yds-pineTeal-700"></div>
+      </div>
+
+      <!-- Period Recap Dashboard -->
+      <div class="bg-white border border-yds-borderStrong rounded-xl p-5 shadow-xs space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-yds-border pb-3">
+          <div>
+            <h3 class="text-sm font-bold text-yds-ink-900">기간별 사역 & 재정 교차 Recap</h3>
+            <p class="text-[11px] text-yds-ink-500">주보 데이터와 동일 기간 회계 지출을 합산해 결산 리포트를 생성합니다.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="recapYearSelect" onchange="BulletinUI.runRecap(false)" class="bg-yds-canvas border border-yds-borderStrong rounded-lg px-2.5 py-1.5 text-xs font-mono">
+              <option value="2026" selected>2026년</option>
+              <option value="2025">2025년</option>
+              <option value="2027">2027년</option>
+            </select>
+            <select id="recapStartMonth" onchange="BulletinUI.runRecap(false)" class="bg-yds-canvas border border-yds-borderStrong rounded-lg px-2 py-1.5 text-xs font-mono">
+              <option value="1" selected>1월</option><option value="2">2월</option><option value="3">3월</option><option value="4">4월</option><option value="5">5월</option><option value="6">6월</option><option value="7">7월</option><option value="8">8월</option><option value="9">9월</option><option value="10">10월</option><option value="11">11월</option><option value="12">12월</option>
+            </select>
+            <span class="text-xs text-yds-ink-500">~</span>
+            <select id="recapEndMonth" onchange="BulletinUI.runRecap(false)" class="bg-yds-canvas border border-yds-borderStrong rounded-lg px-2 py-1.5 text-xs font-mono">
+              <option value="1">1월</option><option value="2">2월</option><option value="3">3월</option><option value="4">4월</option><option value="5">5월</option><option value="6">6월</option><option value="7">7월</option><option value="8">8월</option><option value="9">9월</option><option value="10">10월</option><option value="11">11월</option><option value="12" selected>12월</option>
+            </select>
+            <button id="recapAiBtn" onclick="BulletinUI.runRecap(true)" class="px-3 py-1.5 rounded-lg bg-yds-pineTeal-500 hover:bg-yds-pineTeal-600 text-white text-xs font-semibold">AI 사역 결산 리캡 생성</button>
+            <button onclick="BulletinUI.copyRecapMarkdown()" class="px-3 py-1.5 rounded-lg bg-yds-ivory hover:bg-[#EAE4DC] text-yds-ink-800 border border-yds-border text-xs font-semibold">복사</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div class="bg-yds-canvas border border-yds-border rounded-lg p-3">
+            <div class="text-[11px] font-mono text-yds-ink-500">수집 주보</div>
+            <div id="recapStatCount" class="text-lg font-bold font-mono text-yds-ink-900 mt-1">0주</div>
+          </div>
+          <div class="bg-yds-canvas border border-yds-border rounded-lg p-3">
+            <div class="text-[11px] font-mono text-yds-ink-500">평균 출석 / 재적</div>
+            <div id="recapStatAttendance" class="text-lg font-bold font-mono text-yds-pineTeal-600 mt-1">-</div>
+          </div>
+          <div class="bg-yds-canvas border border-yds-border rounded-lg p-3">
+            <div class="text-[11px] font-mono text-yds-ink-500">누적 헌금</div>
+            <div id="recapStatOffering" class="text-lg font-bold font-mono text-yds-ink-900 mt-1">0원</div>
+          </div>
+          <div class="bg-yds-canvas border border-yds-border rounded-lg p-3">
+            <div class="text-[11px] font-mono text-yds-ink-500">동일 기간 회계 지출</div>
+            <div id="recapStatExpense" class="text-lg font-bold font-mono text-yds-gold-600 mt-1">0원</div>
+          </div>
+        </div>
+
+        <pre id="recapAiOutput" class="hidden whitespace-pre-wrap text-xs leading-relaxed bg-yds-canvas border border-yds-borderStrong rounded-lg p-4 font-sans text-yds-ink-900"></pre>
+
+        <!-- 반별 누적 출석인원 & 점수 합계표 -->
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <div class="text-xs font-bold text-yds-ink-800">반별 누적 출석인원 및 점수 합계</div>
+            <span id="recapClassGrandSummary" class="text-[11px] font-mono text-yds-ink-500"></span>
+          </div>
+          <div class="overflow-x-auto border border-yds-border rounded-lg">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr class="bg-yds-canvas border-b border-yds-border text-[11px] font-mono text-yds-ink-500">
+                  <th class="px-3 py-2">학년</th>
+                  <th class="px-3 py-2">반</th>
+                  <th class="px-3 py-2">선생님</th>
+                  <th class="px-3 py-2 text-right">집계 주</th>
+                  <th class="px-3 py-2 text-right">출석 합계</th>
+                  <th class="px-3 py-2 text-right">평균 출석</th>
+                  <th class="px-3 py-2 text-right">출석률</th>
+                  <th class="px-3 py-2 text-right">점수 합계</th>
+                  <th class="px-3 py-2 text-right">전원출석(*)</th>
+                </tr>
+              </thead>
+              <tbody id="recapClassTotalsBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div>
+          <div class="text-xs font-bold text-yds-ink-800 mb-2">설교 · 사역 타임라인</div>
+          <div id="recapTimelineList" class="max-h-64 overflow-y-auto"></div>
+        </div>
+      </div>
+
+      <!-- Bulletin Archive Table -->
+      <div class="bg-white border border-yds-borderStrong rounded-xl overflow-hidden shadow-xs">
+        <div class="px-5 py-3 border-b border-yds-border flex items-center justify-between">
+          <span class="text-xs font-bold text-yds-ink-900 font-mono">BULLETIN_ARCHIVE</span>
+          <span id="bulletinCountBadge" class="text-xs font-mono text-yds-ink-500">0건</span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-yds-canvas border-b border-yds-border text-[11px] font-mono text-yds-ink-500">
+                <th class="px-3 py-2">주일 날짜</th>
+                <th class="px-3 py-2">호수</th>
+                <th class="px-3 py-2">설교 제목 · 본문</th>
+                <th class="px-3 py-2">이번 주 활동</th>
+                <th class="px-3 py-2 text-right">출석/재적</th>
+                <th class="px-3 py-2 text-right">헌금 합계</th>
+                <th class="px-3 py-2 text-right">관리</th>
+              </tr>
+            </thead>
+            <tbody id="bulletinTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bulletin Detail Modal (YDS Mobile Bottom-Sheet Ready) -->
+    <div id="bulletinDetailModal" class="fixed inset-0 bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-2 sm:p-4 hidden z-50">
+      <div class="bg-white border border-yds-borderStrong rounded-t-2xl sm:rounded-2xl max-w-2xl w-full max-h-[92dvh] overflow-y-auto p-4 sm:p-6 shadow-xl">
+        <div class="flex items-center justify-between mb-4 border-b border-yds-border pb-3">
+          <h3 id="bulletinDetailTitle" class="text-sm font-bold text-yds-ink-900 font-mono">주보 상세</h3>
+          <button onclick="document.getElementById('bulletinDetailModal').classList.add('hidden')" class="text-yds-ink-400 hover:text-yds-ink-900 text-xs font-mono">닫기</button>
+        </div>
+        <div id="bulletinDetailBody"></div>
+      </div>
+    </div>
+
+    <!-- ======================================================== -->
+    <!-- VIEW 7: Payment Claims & 3-Step Electronic Approval      -->
+    <!-- ======================================================== -->
+    <div id="viewClaims" class="space-y-4 sm:space-y-6 hidden">
+      <!-- Top Action Bar -->
+      <div class="bg-white border border-yds-border rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700">
+            <i data-lucide="file-check-2" class="w-4 h-4"></i>
+          </div>
+          <div>
+            <h2 class="text-sm font-bold text-yds-ink-900 font-mono">예산 청구서 작성 및 3단계 전자결재</h2>
+            <p class="text-xs text-yds-ink-500">예산안 과목별 사전 청구서 작성, 모바일 전자결재(담당회계→부장→사역원장), A4 인쇄/PDF·엑셀 출력</p>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <select id="claimYearSelect" onchange="window.ClaimsUI.loadClaims()" class="bg-white border border-yds-borderStrong rounded-lg px-3 py-1.5 text-xs text-yds-ink-900 font-mono font-bold">
+            <option value="2027">2027년</option>
+            <option value="2026" selected>2026년</option>
+            <option value="2025">2025년</option>
+            <option value="2024">2024년</option>
+            <option value="2023">2023년</option>
+          </select>
+          <button id="btnNewClaim" onclick="window.ClaimsUI.newClaim()" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-mono flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed">
+            <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+            <span>새 청구서</span>
+          </button>
+          <button onclick="window.ClaimsUI.printClaimA4()" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-yds-pineTeal-600 hover:bg-yds-pineTeal-700 text-white font-mono flex items-center gap-1.5">
+            <i data-lucide="printer" class="w-3.5 h-3.5"></i>
+            <span>A4 인쇄 / PDF</span>
+          </button>
+          <button id="btnExportClaimExcel" onclick="window.ClaimsUI.exportClaimExcel()" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-white hover:bg-yds-ivory text-yds-ink-800 border border-yds-borderStrong font-mono flex items-center gap-1.5 disabled:opacity-40">
+            <i data-lucide="file-down" class="w-3.5 h-3.5 text-emerald-600"></i>
+            <span>엑셀(.XLSX)</span>
+          </button>
+          <button onclick="window.ClaimsUI.openPinModal()" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-white hover:bg-yds-ivory text-yds-ink-800 border border-yds-borderStrong font-mono flex items-center gap-1.5" title="담당회계/부장/사역원장 전자결재 PIN 설정">
+            <i data-lucide="key-round" class="w-3.5 h-3.5 text-amber-600"></i>
+            <span>결재자 PIN 설정</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6">
+        <!-- Left Column: Claims List (Mobile Friendly) -->
+        <div class="lg:col-span-4 bg-white border border-yds-border rounded-xl p-4 shadow-xs flex flex-col gap-3">
+          <div class="flex items-center justify-between gap-2">
+            <h3 class="text-xs font-bold font-mono text-yds-ink-800">청구서 목록</h3>
+            <div class="flex items-center gap-1">
+              <button id="claimFilter_ALL" onclick="window.ClaimsUI.setStatusFilter('ALL')" class="px-2.5 py-1 text-[11px] font-mono rounded-md border bg-yds-pineTeal-600 text-white font-semibold">전체</button>
+              <button id="claimFilter_PENDING" onclick="window.ClaimsUI.setStatusFilter('PENDING')" class="px-2.5 py-1 text-[11px] font-mono rounded-md border bg-white hover:bg-yds-ivory text-yds-ink-700 border-yds-border">결재중</button>
+              <button id="claimFilter_APPROVED" onclick="window.ClaimsUI.setStatusFilter('APPROVED')" class="px-2.5 py-1 text-[11px] font-mono rounded-md border bg-white hover:bg-yds-ivory text-yds-ink-700 border-yds-border">승인</button>
+              <button id="claimFilter_REJECTED" onclick="window.ClaimsUI.setStatusFilter('REJECTED')" class="px-2.5 py-1 text-[11px] font-mono rounded-md border bg-white hover:bg-yds-ivory text-yds-ink-700 border-yds-border">반려</button>
+            </div>
+          </div>
+          <div id="claimsListContainer" class="space-y-2 max-h-[540px] overflow-y-auto pr-1"></div>
+        </div>
+
+        <!-- Right Column: E-Approval + Editor + A4 Preview -->
+        <div class="lg:col-span-8 space-y-4">
+          <!-- 3-Step Mobile-First Approval Card -->
+          <div class="bg-white border border-yds-border rounded-xl p-4 shadow-xs">
+            <div class="flex items-center justify-between gap-2 mb-3">
+              <h3 class="text-xs font-bold font-mono text-yds-ink-800 flex items-center gap-1.5">
+                <i data-lucide="stamp" class="w-4 h-4 text-emerald-600"></i>
+                <span>3단계 전자결재 (모바일 최적화)</span>
+              </h3>
+              <span id="claimActiveStatusBadge" class="px-2.5 py-1 text-xs font-mono font-bold rounded-md border bg-slate-100 text-slate-700 border-slate-300">작성중</span>
+            </div>
+            <div id="claimApprovalPanel"></div>
+          </div>
+
+          <!-- Claim Form Editor -->
+          <div class="bg-white border border-yds-border rounded-xl p-4 shadow-xs space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h3 class="text-xs font-bold font-mono text-yds-ink-800">청구서 기본정보 및 예산과목 내역</h3>
+              <div class="flex items-center gap-2">
+                <button id="btnDeleteClaim" onclick="window.ClaimsUI.deleteClaim()" class="px-2.5 py-1.5 text-xs rounded-lg bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 font-mono disabled:opacity-40">삭제</button>
+                <button id="btnSaveClaim" onclick="window.ClaimsUI.saveClaim(false)" class="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-yds-pineTeal-600 hover:bg-yds-pineTeal-700 text-white font-mono disabled:opacity-40">청구서 저장</button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div>
+                <label class="block text-[11px] font-mono text-yds-ink-500 mb-1">청구일자</label>
+                <input id="claimDateInput" type="date" onchange="window.ClaimsUI.syncHeaderField('claimDate', this.value)" class="w-full bg-white border border-yds-borderStrong rounded px-2 py-1.5 font-mono">
+              </div>
+              <div>
+                <label class="block text-[11px] font-mono text-yds-ink-500 mb-1">영수일자(선택)</label>
+                <input id="claimReceiptDateInput" type="date" onchange="window.ClaimsUI.syncHeaderField('receiptDate', this.value)" class="w-full bg-white border border-yds-borderStrong rounded px-2 py-1.5 font-mono">
+              </div>
+              <div>
+                <label class="block text-[11px] font-mono text-yds-ink-500 mb-1">사역원 / 부서</label>
+                <div class="flex gap-1">
+                  <input id="claimDeptGroupInput" type="text" oninput="window.ClaimsUI.syncHeaderField('departmentGroup', this.value)" class="w-1/2 bg-white border border-yds-borderStrong rounded px-2 py-1.5" placeholder="교육">
+                  <input id="claimDeptNameInput" type="text" oninput="window.ClaimsUI.syncHeaderField('departmentName', this.value)" class="w-1/2 bg-white border border-yds-borderStrong rounded px-2 py-1.5" placeholder="유년">
+                </div>
+              </div>
+              <div>
+                <label class="block text-[11px] font-mono text-yds-ink-500 mb-1">지출원</label>
+                <input id="claimOfficerInput" type="text" oninput="window.ClaimsUI.syncHeaderField('disbursementOfficer', this.value)" class="w-full bg-white border border-yds-borderStrong rounded px-2 py-1.5" placeholder="성명">
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div>
+                <label class="block text-[11px] font-mono text-yds-ink-500 mb-1">입금 은행</label>
+                <input id="claimBankNameInput" type="text" oninput="window.ClaimsUI.syncHeaderField('bankName', this.value)" class="w-full bg-white border border-yds-borderStrong rounded px-2 py-1.5" placeholder="예: 카카오">
+              </div>
+              <div class="sm:col-span-2">
+                <label class="block text-[11px] font-mono text-yds-ink-500 mb-1">입금 계좌번호</label>
+                <input id="claimBankAccountInput" type="text" oninput="window.ClaimsUI.syncHeaderField('bankAccount', this.value)" class="w-full bg-white border border-yds-borderStrong rounded px-2 py-1.5 font-mono" placeholder="예: 3333-09-4098848">
+              </div>
+            </div>
+
+            <div class="overflow-x-auto border border-yds-border rounded-lg">
+              <table class="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr class="bg-yds-canvas border-b border-yds-border text-yds-ink-500 font-mono">
+                    <th class="py-2 px-2">예산 과목 (잔여예산 참고)</th>
+                    <th class="py-2 px-2">세부 적요</th>
+                    <th class="py-2 px-1.5 text-center">수량</th>
+                    <th class="py-2 px-1.5 text-right">단가</th>
+                    <th class="py-2 px-1.5 text-right">금액</th>
+                    <th class="py-2 px-1 w-8"></th>
+                  </tr>
+                </thead>
+                <tbody id="claimItemsEditorBody"></tbody>
+              </table>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <button id="btnAddClaimItem" onclick="window.ClaimsUI.addItem()" class="px-3 py-1.5 text-xs rounded-lg bg-white hover:bg-yds-ivory text-yds-ink-800 border border-yds-borderStrong font-mono disabled:opacity-40">+ 청구 항목 추가</button>
+              <div class="text-xs font-mono">
+                <span class="text-yds-ink-500">청구 합계: </span>
+                <span id="claimEditorTotalText" class="font-bold text-sm text-yds-pineTeal-700">0원 (영원정)</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- A4 Print / PDF Sheet Preview -->
+          <div>
+            <div class="text-xs font-mono text-yds-ink-500 mb-2 flex items-center justify-between">
+              <span>A4 청구서 양식 미리보기 (수원 서부교회 일반회계)</span>
+              <span>인쇄 버튼 클릭 시 아래 양식만 A4 1페이지로 출력됩니다</span>
+            </div>
+            <div id="claimA4PrintSheet"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Approver PIN Settings Modal -->
+    <div id="claimPinModal" class="fixed inset-0 bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-2 sm:p-4 hidden z-50">
+      <div class="bg-white border border-yds-borderStrong rounded-t-2xl sm:rounded-2xl max-w-md w-full p-4 sm:p-6 shadow-xl yds-brackets">
+        <div class="flex items-center justify-between mb-4 border-b border-yds-border pb-3">
+          <h3 class="text-sm font-bold text-yds-ink-900 font-mono flex items-center gap-2">
+            <i data-lucide="key-round" class="w-4 h-4 text-amber-600"></i>
+            <span>결재자별 전자결재 PIN 설정</span>
+          </h3>
+          <button onclick="window.ClaimsUI.closePinModal()" class="text-yds-ink-400 hover:text-yds-ink-900">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+        <p class="text-[11px] text-yds-ink-500 mb-4 leading-relaxed">
+          역할별 PIN을 설정하면 해당 단계의 승인/반려 시 PIN 입력이 필수가 됩니다. 변경하지 않으려면 비워두고 저장하세요. (해제하려면 <b>해제</b> 체크)
+        </p>
+        <div class="space-y-3 text-xs">
+          <div class="p-3 rounded-lg bg-yds-canvas border border-yds-border">
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="font-bold font-mono text-yds-ink-800">1. 담당회계 PIN</label>
+              <span id="pinBadge_accountant" class="text-[10px] font-mono px-2 py-0.5 rounded bg-white border border-yds-border text-yds-ink-500">미설정</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <input id="pinInput_accountant" type="password" inputmode="numeric" placeholder="새 PIN 입력 (예: 1234)" class="flex-1 bg-white border border-yds-borderStrong rounded px-2.5 py-1.5 font-mono">
+              <label class="flex items-center gap-1 text-[11px] font-mono text-rose-600 shrink-0 cursor-pointer"><input id="pinClear_accountant" type="checkbox"> 해제</label>
+            </div>
+          </div>
+          <div class="p-3 rounded-lg bg-yds-canvas border border-yds-border">
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="font-bold font-mono text-yds-ink-800">2. 부장 PIN</label>
+              <span id="pinBadge_director" class="text-[10px] font-mono px-2 py-0.5 rounded bg-white border border-yds-border text-yds-ink-500">미설정</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <input id="pinInput_director" type="password" inputmode="numeric" placeholder="새 PIN 입력 (예: 5678)" class="flex-1 bg-white border border-yds-borderStrong rounded px-2.5 py-1.5 font-mono">
+              <label class="flex items-center gap-1 text-[11px] font-mono text-rose-600 shrink-0 cursor-pointer"><input id="pinClear_director" type="checkbox"> 해제</label>
+            </div>
+          </div>
+          <div class="p-3 rounded-lg bg-yds-canvas border border-yds-border">
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="font-bold font-mono text-yds-ink-800">3. 사역원장 PIN</label>
+              <span id="pinBadge_minister" class="text-[10px] font-mono px-2 py-0.5 rounded bg-white border border-yds-border text-yds-ink-500">미설정</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <input id="pinInput_minister" type="password" inputmode="numeric" placeholder="새 PIN 입력 (예: 9012)" class="flex-1 bg-white border border-yds-borderStrong rounded px-2.5 py-1.5 font-mono">
+              <label class="flex items-center gap-1 text-[11px] font-mono text-rose-600 shrink-0 cursor-pointer"><input id="pinClear_minister" type="checkbox"> 해제</label>
+            </div>
+          </div>
+        </div>
+        <div class="mt-5 flex justify-end gap-2">
+          <button onclick="window.ClaimsUI.closePinModal()" class="px-4 py-2 rounded-lg bg-yds-ivory text-yds-ink-800 text-xs font-mono border border-yds-border">취소</button>
+          <button onclick="window.ClaimsUI.savePinSettings()" class="px-4 py-2 rounded-lg bg-yds-pineTeal-600 hover:bg-yds-pineTeal-700 text-white text-xs font-semibold font-mono">PIN 저장</button>
+        </div>
+      </div>
+    </div>
+
   </main>
 
   <!-- ======================================================== -->
@@ -800,8 +1182,8 @@
   <!-- ======================================================== -->
 
   <!-- 1년 총 예산 일괄 입력 및 배분 모달 -->
-  <div id="totalBudgetModal" class="fixed inset-0 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 hidden z-50">
-    <div class="bg-white border border-yds-borderStrong rounded-xl max-w-md w-full p-6 shadow-xl hud-brackets">
+  <div id="totalBudgetModal" class="fixed inset-0 bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-2 sm:p-4 hidden z-50">
+    <div class="bg-white border border-yds-borderStrong rounded-t-2xl sm:rounded-2xl max-w-md w-full max-h-[92dvh] overflow-y-auto p-4 sm:p-6 shadow-xl yds-brackets">
       <div class="flex items-center justify-between mb-4 border-b border-yds-border pb-3">
         <h3 class="text-sm font-bold text-yds-ink-900 flex items-center gap-2 font-mono">
           <i data-lucide="calculator" class="w-4 h-4 text-emerald-600"></i>
@@ -829,12 +1211,12 @@
         </div>
 
         <div>
-          <label class="block text-yds-ink-700 mb-1 font-medium">1년 총 예산액 (원)</label>
+          <label class="block text-yds-ink-700 mb-1 font-medium">1년 총 예산액 (만원 단위)</label>
           <div class="relative">
-            <input type="number" id="totalAnnualBudgetAmount" placeholder="예: 9000000" value="9000000" step="10000" class="w-full bg-yds-canvas border border-yds-borderStrong rounded-lg px-3 py-2.5 text-yds-ink-900 font-mono font-bold text-sm focus:outline-none focus:border-yds-pineTeal-500">
-            <span class="absolute right-3 top-2.5 text-xs text-yds-ink-400 font-mono">KRW</span>
+            <input type="number" id="totalAnnualBudgetAmount" placeholder="예: 900 (900만원)" value="900" step="1" oninput="updateTotalBudgetWonPreview()" class="w-full bg-yds-canvas border border-yds-borderStrong rounded-lg px-3 py-2.5 pr-14 text-yds-ink-900 font-mono font-bold text-sm focus:outline-none focus:border-yds-pineTeal-500">
+            <span class="absolute right-3 top-2.5 text-xs text-yds-ink-500 font-mono font-bold">만원</span>
           </div>
-          <p class="text-[11px] text-yds-ink-500 mt-1">교회에서 승인받은 1년 총 예산(예: 9,000,000원)을 입력하면 33개 과목에 맞추어 자동 배분합니다.</p>
+          <p id="totalBudgetWonPreview" class="text-[11px] font-mono font-semibold text-yds-pineTeal-700 mt-1">= 9,000,000 원 (33개 과목 자동 배분)</p>
         </div>
 
         <div>
@@ -876,8 +1258,8 @@
   </div>
 
   <!-- Income & In-Kind Add/Edit Modal -->
-  <div id="incomeModal" class="fixed inset-0 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 hidden z-50">
-    <div class="bg-white border border-yds-borderStrong rounded-xl max-w-lg w-full p-6 shadow-xl hud-brackets">
+  <div id="incomeModal" class="fixed inset-0 bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-2 sm:p-4 hidden z-50">
+    <div class="bg-white border border-yds-borderStrong rounded-t-2xl sm:rounded-2xl max-w-lg w-full max-h-[92dvh] overflow-y-auto p-4 sm:p-6 shadow-xl yds-brackets">
       <div class="flex items-center justify-between mb-4 border-b border-yds-border pb-3">
         <h3 class="text-sm font-bold text-yds-ink-900 flex items-center gap-2 font-mono">
           <i data-lucide="hand-coins" class="w-4 h-4 text-emerald-600"></i>
@@ -960,19 +1342,35 @@
     </div>
   </div>
 
-  <!-- Config Modal HUD -->
-  <div id="configModal" class="fixed inset-0 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 hidden z-50">
-    <div class="bg-white border border-yds-borderStrong rounded-xl max-w-md w-full p-6 shadow-xl hud-brackets">
+  <!-- Config Modal (YDS Mobile Bottom-Sheet Ready) -->
+  <div id="configModal" class="fixed inset-0 bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-2 sm:p-4 hidden z-50">
+    <div class="bg-white border border-yds-borderStrong rounded-t-2xl sm:rounded-2xl max-w-md w-full max-h-[92dvh] overflow-y-auto p-4 sm:p-6 shadow-xl yds-brackets">
       <div class="flex items-center justify-between mb-4 border-b border-yds-border pb-3">
-        <h3 class="text-sm font-bold text-yds-ink-900 flex items-center gap-2 font-mono">
+        <h3 class="text-sm font-bold text-yds-ink-900 flex items-center gap-2">
           <i data-lucide="sliders" class="w-4 h-4 text-yds-pineTeal-500"></i>
-          AI_TELEMETRY_CONFIGURATION
+          AI 엔진 설정
         </h3>
         <button onclick="closeConfigModal()" class="text-yds-ink-400 hover:text-yds-ink-900">
           <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
       <div class="space-y-4 text-xs">
+        <div>
+          <label class="block text-yds-ink-700 mb-1 font-mono font-medium">AI_OCR_PROVIDER</label>
+          <select id="configProvider" onchange="handleProviderChange(this.value)" class="w-full bg-yds-canvas border border-yds-borderStrong rounded-lg px-3 py-2 text-yds-ink-900 font-mono focus:outline-none focus:border-yds-pineTeal-500">
+            <option value="gemini">Google Gemini API (무료 티어 · 기본 권장)</option>
+            <option value="ollama">Ollama (로컬 / Tailscale 직접 연동)</option>
+          </select>
+        </div>
+        <div id="configGeminiGroup">
+          <label class="block text-yds-ink-700 mb-1 font-mono font-medium">GEMINI_MODEL_ID</label>
+          <select id="configGeminiModel" class="w-full bg-yds-canvas border border-yds-borderStrong rounded-lg px-3 py-2 text-yds-ink-900 font-mono focus:outline-none focus:border-yds-pineTeal-500">
+            <option value="gemini-2.5-flash">gemini-2.5-flash (무료 · 최신 권장)</option>
+            <option value="gemini-2.0-flash">gemini-2.0-flash (무료 · 초고속)</option>
+          </select>
+          <p class="text-[11px] text-yds-ink-500 mt-1 font-mono">API 키는 Cloudflare 환경변수(GEMINI_API_KEY)에서 안전하게 로드됩니다.</p>
+        </div>
+        <div id="configOllamaGroup" class="space-y-4">
         <div>
           <label class="block text-yds-ink-700 mb-1 font-mono font-medium">OLLAMA_ENDPOINT_HOST</label>
           <input type="text" id="configHost" class="w-full bg-yds-canvas border border-yds-borderStrong rounded-lg px-3 py-2 text-yds-ink-900 font-mono focus:outline-none focus:border-yds-pineTeal-500" value="https://mac-macbookpro.tailb1c684.ts.net">
@@ -986,6 +1384,7 @@
           <input type="text" id="configModel" class="w-full bg-yds-canvas border border-yds-borderStrong rounded-lg px-3 py-2 text-yds-ink-900 font-mono focus:outline-none focus:border-yds-pineTeal-500" value="gemma4:latest">
           <p class="text-[11px] text-yds-ink-500 mt-1 font-mono">드롭다운에서 선택하거나 직접 모델명을 입력할 수 있습니다.</p>
         </div>
+        </div>
       </div>
       <div class="mt-6 flex justify-end gap-2">
         <button onclick="closeConfigModal()" class="px-4 py-2 rounded-lg bg-yds-ivory text-yds-ink-800 text-xs hover:bg-[#EAE4DC] font-mono border border-yds-border">CANCEL</button>
@@ -994,10 +1393,10 @@
     </div>
   </div>
 
-  <!-- Image Preview Modal HUD -->
-  <div id="imageModal" class="fixed inset-0 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 hidden z-50" onclick="closeImageModal()">
-    <div class="relative max-w-3xl max-h-[90vh] overflow-hidden rounded-xl border border-yds-border bg-white p-2 hud-brackets shadow-2xl">
-      <img id="previewImageSrc" src="" alt="영수증 원본 증빙" class="max-h-[85vh] w-auto mx-auto object-contain">
+  <!-- Image Preview Modal -->
+  <div id="imageModal" class="fixed inset-0 bg-black/80 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 hidden z-50" onclick="closeImageModal()">
+    <div class="relative max-w-3xl max-h-[90dvh] overflow-hidden rounded-xl border border-yds-border bg-white p-2 yds-brackets shadow-2xl">
+      <img id="previewImageSrc" src="" alt="영수증 원본 증빙" class="max-h-[85dvh] w-auto mx-auto object-contain">
     </div>
   </div>
 
@@ -1033,15 +1432,16 @@
     // ----------------------------------------------------
     function switchView(viewName) {
       currentView = viewName;
-      ['expenses', 'income', 'budget', 'planner', 'analytics'].forEach(v => {
+      ['expenses', 'income', 'budget', 'planner', 'analytics', 'bulletins', 'claims'].forEach(v => {
         const el = document.getElementById(`view${v.charAt(0).toUpperCase() + v.slice(1)}`);
         const tab = document.getElementById(`navTab${v.charAt(0).toUpperCase() + v.slice(1)}`);
+        if (!el || !tab) return;
         if (v === viewName) {
           el.classList.remove('hidden');
-          tab.className = 'nav-tab px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 font-mono bg-yds-pineTeal-500 text-white shadow-xs';
+          tab.className = 'nav-tab shrink-0 whitespace-nowrap px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 sm:gap-2 font-mono bg-yds-pineTeal-500 text-white shadow-xs';
         } else {
           el.classList.add('hidden');
-          tab.className = 'nav-tab px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 font-mono bg-yds-ivory hover:bg-[#EFE8DF] text-yds-ink-700 border border-yds-border transition-colors';
+          tab.className = 'nav-tab shrink-0 whitespace-nowrap px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 sm:gap-2 font-mono bg-yds-ivory hover:bg-[#EFE8DF] text-yds-ink-700 border border-yds-border transition-colors';
         }
       });
 
@@ -1049,6 +1449,14 @@
       if (viewName === 'budget') loadBudgetSummary(document.getElementById('budgetYearSelect').value);
       if (viewName === 'planner') runSimulation();
       if (viewName === 'analytics') loadMultiYearAnalytics();
+      if (viewName === 'bulletins' && window.BulletinUI) {
+        window.BulletinUI.refreshSharedYears();
+        window.BulletinUI.loadBulletins();
+        window.BulletinUI.runRecap(false);
+      }
+      if (viewName === 'claims' && window.ClaimsUI) {
+        window.ClaimsUI.loadClaims();
+      }
       lucide.createIcons();
     }
 
@@ -1080,8 +1488,11 @@
 
     async function loadReceiptsFromDB() {
       try {
-        const res = await fetch('/api/receipts');
-        records = await res.json();
+        const y = currentExpenseYearFilter || String(new Date().getFullYear());
+        const url = y === 'ALL' ? '/api/receipts' : `/api/receipts?year=${encodeURIComponent(y)}`;
+        const res = await fetch(url);
+        const data = await res.json();
+        records = Array.isArray(data) ? data : [];
         renderMonthTabs();
         renderTable();
         await updateLiveBudgetBanner();
@@ -1182,7 +1593,7 @@
         const percent = Math.round(((i) / total) * 100);
         progressBar.style.width = percent + '%';
         progressPercent.innerText = percent + '%';
-        progressStatus.innerText = `[${i + 1}/${total}] TELEMETRY PARSING: ${file.name}`;
+        progressStatus.innerText = `[${i + 1}/${total}] 영수증 분석 중: ${file.name}`;
 
         const formData = new FormData();
         formData.append('receipt', file);
@@ -1200,7 +1611,7 @@
 
       progressBar.style.width = '100%';
       progressPercent.innerText = '100%';
-      progressStatus.innerText = '모든 텔레메트리 영수증 파싱 및 DB 저장 완료';
+      progressStatus.innerText = '모든 영수증 파싱 및 DB 저장 완료';
       setTimeout(() => progressContainer.classList.add('hidden'), 2000);
 
       renderMonthTabs();
@@ -1210,12 +1621,18 @@
     // ----------------------------------------------------
     // Monthly Tabs & Expenses Grid
     // ----------------------------------------------------
-    let currentExpenseYearFilter = 'ALL';
+    const CURRENT_FISCAL_YEAR = new Date().getFullYear();
+    function isPastYear(val) {
+      if (val === null || val === undefined || val === '' || val === 'ALL') return false;
+      const m = String(val).match(/\d{4}/);
+      return m ? Number(m[0]) < CURRENT_FISCAL_YEAR : false;
+    }
 
-    function setExpenseYearFilter(yearVal) {
+    let currentExpenseYearFilter = String(CURRENT_FISCAL_YEAR);
+
+    async function setExpenseYearFilter(yearVal) {
       currentExpenseYearFilter = yearVal;
-      renderMonthTabs();
-      renderTable();
+      await loadReceiptsFromDB();
     }
 
     function getYearFilteredRecords() {
@@ -1307,9 +1724,12 @@
       const summaryText = document.getElementById('totalSummaryText');
 
       const yearRecs = getYearFilteredRecords();
+      const expenseYearReadOnly = currentExpenseYearFilter !== 'ALL' && isPastYear(currentExpenseYearFilter);
+      const btnAddManual = document.getElementById('btnAddManualRow');
+      if (btnAddManual) btnAddManual.disabled = expenseYearReadOnly;
       countBadge.innerText = currentExpenseYearFilter === 'ALL'
         ? `${records.length} 건 등록 (전체 이력 DB 보존)`
-        : `${yearRecs.length} 건 (${currentExpenseYearFilter}년 / 총 ${records.length} 건)`;
+        : `${yearRecs.length} 건 (${currentExpenseYearFilter}년${expenseYearReadOnly ? ' · 읽기전용' : ''} / 총 ${records.length} 건)`;
 
       const filtered = getFilteredRecords();
 
@@ -1347,28 +1767,32 @@
           optionsHtml += `</optgroup>`;
         });
 
+        const rowReadOnly = isPastYear(r.date);
+        const disAttr = rowReadOnly ? 'disabled' : '';
+        const roInputClass = rowReadOnly ? 'bg-yds-canvas text-yds-ink-500 cursor-not-allowed' : 'bg-white text-yds-ink-900';
+
         return `
-          <tr class="hover:bg-yds-canvas transition-colors">
+          <tr class="hover:bg-yds-canvas transition-colors ${rowReadOnly ? 'opacity-90' : ''}">
             <td class="py-2.5 px-3 text-center font-mono text-yds-ink-400 font-medium">${String(i + 1).padStart(2, '0')}</td>
             <td class="py-2.5 px-3">
-              <input type="date" value="${r.date || ''}" onchange="updateRecordField('${r.id}', 'date', this.value)" class="bg-white border border-yds-borderStrong rounded px-2 py-1 text-yds-ink-900 text-xs w-full font-mono focus:outline-none focus:border-yds-pineTeal-500 shadow-2xs">
+              <input type="date" ${disAttr} value="${r.date || ''}" onchange="updateRecordField('${r.id}', 'date', this.value)" class="${roInputClass} border border-yds-borderStrong rounded px-2 py-1 text-xs w-full font-mono focus:outline-none focus:border-yds-pineTeal-500 shadow-2xs">
             </td>
             <td class="py-2.5 px-3">
-              <input type="text" value="${r.merchant || ''}" onchange="handleItemOrMerchantChange('${r.id}', 'merchant', this.value)" class="bg-white border border-yds-borderStrong rounded px-2 py-1 text-yds-ink-900 text-xs w-full font-sans focus:outline-none focus:border-yds-pineTeal-500 shadow-2xs" placeholder="가맹점">
+              <input type="text" ${disAttr} value="${r.merchant || ''}" onchange="handleItemOrMerchantChange('${r.id}', 'merchant', this.value)" class="${roInputClass} border border-yds-borderStrong rounded px-2 py-1 text-xs w-full font-sans focus:outline-none focus:border-yds-pineTeal-500 shadow-2xs" placeholder="가맹점">
             </td>
             <td class="py-2.5 px-3">
-              <input type="text" value="${r.items || ''}" onchange="handleItemOrMerchantChange('${r.id}', 'items', this.value)" class="bg-white border border-yds-borderStrong rounded px-2 py-1 text-yds-ink-900 text-xs w-full font-sans focus:outline-none focus:border-yds-pineTeal-500 shadow-2xs" placeholder="구입 품목">
+              <input type="text" ${disAttr} value="${r.items || ''}" onchange="handleItemOrMerchantChange('${r.id}', 'items', this.value)" class="${roInputClass} border border-yds-borderStrong rounded px-2 py-1 text-xs w-full font-sans focus:outline-none focus:border-yds-pineTeal-500 shadow-2xs" placeholder="구입 품목">
             </td>
             <td class="py-2.5 px-2 text-center">
-              <input type="number" min="1" value="${qty}" onchange="updateRecordField('${r.id}', 'quantity', Number(this.value))" class="bg-white border border-yds-borderStrong rounded px-1.5 py-1 text-yds-ink-900 text-xs text-center w-full font-mono focus:outline-none focus:border-yds-pineTeal-500 shadow-2xs">
+              <input type="number" ${disAttr} min="1" value="${qty}" onchange="updateRecordField('${r.id}', 'quantity', Number(this.value))" class="${roInputClass} border border-yds-borderStrong rounded px-1.5 py-1 text-xs text-center w-full font-mono focus:outline-none focus:border-yds-pineTeal-500 shadow-2xs">
             </td>
             <td class="py-2.5 px-3">
-              <select onchange="updateRecordField('${r.id}', 'code', this.value)" class="bg-white border border-yds-borderStrong rounded px-2 py-1 text-yds-ink-900 text-xs w-full font-sans focus:outline-none focus:border-yds-pineTeal-500 shadow-2xs font-medium">
+              <select ${disAttr} onchange="updateRecordField('${r.id}', 'code', this.value)" class="${roInputClass} border border-yds-borderStrong rounded px-2 py-1 text-xs w-full font-sans focus:outline-none focus:border-yds-pineTeal-500 shadow-2xs font-medium">
                 ${optionsHtml}
               </select>
             </td>
             <td class="py-2.5 px-2">
-              <select onchange="updateRecordField('${r.id}', 'paymentMethod', this.value)" class="bg-white border border-yds-borderStrong rounded px-1 py-1 text-yds-ink-900 text-xs w-full font-mono focus:outline-none focus:border-yds-pineTeal-500 shadow-2xs">
+              <select ${disAttr} onchange="updateRecordField('${r.id}', 'paymentMethod', this.value)" class="${roInputClass} border border-yds-borderStrong rounded px-1 py-1 text-xs w-full font-mono focus:outline-none focus:border-yds-pineTeal-500 shadow-2xs">
                 <option value="카드" ${r.paymentMethod === '카드' ? 'selected' : ''}>카드</option>
                 <option value="현금" ${r.paymentMethod === '현금' ? 'selected' : ''}>현금</option>
                 <option value="계좌이체" ${r.paymentMethod === '계좌이체' ? 'selected' : ''}>계좌이체</option>
@@ -1376,31 +1800,33 @@
               </select>
             </td>
             <td class="py-2.5 px-3 text-right">
-              <input type="number" value="${sup}" onchange="updateRecordField('${r.id}', 'supplyAmount', Number(this.value))" class="bg-white border border-yds-borderStrong rounded px-2 py-1 text-yds-ink-900 text-xs text-right w-full font-mono focus:outline-none focus:border-yds-pineTeal-500 shadow-2xs">
+              <input type="number" ${disAttr} value="${sup}" onchange="updateRecordField('${r.id}', 'supplyAmount', Number(this.value))" class="${roInputClass} border border-yds-borderStrong rounded px-2 py-1 text-xs text-right w-full font-mono focus:outline-none focus:border-yds-pineTeal-500 shadow-2xs">
             </td>
             <td class="py-2.5 px-3 text-right">
-              <input type="number" value="${tax}" onchange="updateRecordField('${r.id}', 'tax', Number(this.value))" class="bg-white border border-yds-borderStrong rounded px-2 py-1 text-yds-ink-900 text-xs text-right w-full font-mono focus:outline-none focus:border-yds-pineTeal-500 shadow-2xs">
+              <input type="number" ${disAttr} value="${tax}" onchange="updateRecordField('${r.id}', 'tax', Number(this.value))" class="${roInputClass} border border-yds-borderStrong rounded px-2 py-1 text-xs text-right w-full font-mono focus:outline-none focus:border-yds-pineTeal-500 shadow-2xs">
             </td>
             <td class="py-2.5 px-3 text-right">
-              <input type="number" value="${amt}" onchange="updateAmount('${r.id}', Number(this.value))" class="bg-white border border-yds-borderStrong rounded px-2 py-1 font-bold text-yds-pineTeal-600 text-xs text-right w-full font-mono focus:outline-none focus:border-yds-pineTeal-500 shadow-2xs">
+              <input type="number" ${disAttr} value="${amt}" onchange="updateAmount('${r.id}', Number(this.value))" class="${rowReadOnly ? 'bg-yds-canvas text-yds-ink-600 cursor-not-allowed' : 'bg-white text-yds-pineTeal-600'} border border-yds-borderStrong rounded px-2 py-1 font-bold text-xs text-right w-full font-mono focus:outline-none focus:border-yds-pineTeal-500 shadow-2xs">
             </td>
             <td class="py-2.5 px-2 text-center">
               ${r.filePath ? `
                 <div class="flex items-center justify-center gap-1">
                   <button onclick="viewImage('${r.filePath}')" class="px-2 py-1 text-xs rounded bg-yds-ivory hover:bg-[#EAE4DC] text-yds-pineTeal-700 border border-yds-borderStrong shadow-2xs" title="증빙 사진 크게보기"><i data-lucide="eye" class="w-3.5 h-3.5"></i></button>
-                  <button onclick="attachImageToRow('${r.id}')" class="px-1 py-1 text-xs rounded hover:bg-yds-canvas text-yds-ink-500 border border-transparent hover:border-yds-border" title="사진 변경"><i data-lucide="refresh-cw" class="w-3 h-3"></i></button>
+                  ${rowReadOnly ? '' : `<button onclick="attachImageToRow('${r.id}')" class="px-1 py-1 text-xs rounded hover:bg-yds-canvas text-yds-ink-500 border border-transparent hover:border-yds-border" title="사진 변경"><i data-lucide="refresh-cw" class="w-3 h-3"></i></button>`}
                 </div>
-              ` : `
+              ` : (rowReadOnly ? `<span class="text-[11px] font-mono text-yds-ink-400">-</span>` : `
                 <button onclick="attachImageToRow('${r.id}')" class="px-2 py-1 text-[11px] font-mono rounded bg-white hover:bg-yds-ivory text-yds-pineTeal-700 border border-dashed border-yds-borderStrong hover:border-yds-pineTeal-500 shadow-2xs flex items-center gap-1 mx-auto" title="영수증 사진 첨부">
                   <i data-lucide="image-plus" class="w-3 h-3"></i>
                   <span>사진</span>
                 </button>
-              `}
+              `)}
             </td>
             <td class="py-2.5 px-2 text-center">
-              <button onclick="deleteRecord('${r.id}')" class="text-yds-ink-400 hover:text-rose-600 transition-colors" title="삭제">
-                <i data-lucide="x" class="w-4 h-4"></i>
-              </button>
+              ${rowReadOnly
+                ? `<span class="text-[10px] font-mono text-yds-ink-400" title="지난 연도 읽기 전용">잠금</span>`
+                : `<button onclick="deleteRecord('${r.id}')" class="text-yds-ink-400 hover:text-rose-600 transition-colors" title="삭제">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                  </button>`}
             </td>
           </tr>
         `;
@@ -1413,6 +1839,11 @@
     async function updateRecordField(id, field, value) {
       const rec = records.find(r => r.id === id);
       if (rec) {
+        if (isPastYear(rec.date) || (field === 'date' && isPastYear(value))) {
+          alert('지난 연도 데이터는 읽기 전용입니다.');
+          renderTable();
+          return;
+        }
         rec[field] = value;
         if (field === 'code') {
           const found = churchCodes.find(c => c.code === value);
@@ -1430,6 +1861,11 @@
     async function updateAmount(id, amt) {
       const rec = records.find(r => r.id === id);
       if (rec) {
+        if (isPastYear(rec.date)) {
+          alert('지난 연도 데이터는 읽기 전용입니다.');
+          renderTable();
+          return;
+        }
         rec.amount = amt;
         rec.supplyAmount = Math.round(amt / 1.1);
         rec.tax = amt - rec.supplyAmount;
@@ -1450,6 +1886,11 @@
     async function handleItemOrMerchantChange(id, field, value) {
       const rec = records.find(r => r.id === id);
       if (!rec) return;
+      if (isPastYear(rec.date)) {
+        alert('지난 연도 데이터는 읽기 전용입니다.');
+        renderTable();
+        return;
+      }
       rec[field] = value;
 
       try {
@@ -1476,6 +1917,9 @@
     }
 
     async function addManualRow() {
+      if (currentExpenseYearFilter !== 'ALL' && isPastYear(currentExpenseYearFilter)) {
+        return alert(`${currentExpenseYearFilter}년 데이터는 읽기 전용입니다.`);
+      }
       const res = await fetch('/api/receipts/manual', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1497,6 +1941,10 @@
     }
 
     async function deleteRecord(id) {
+      const rec = records.find(r => r.id === id);
+      if (rec && isPastYear(rec.date)) {
+        return alert('지난 연도 데이터는 읽기 전용입니다.');
+      }
       if (!confirm('이 영수증 내역을 삭제하시겠습니까?')) return;
       await fetch(`/api/receipts/${id}`, { method: 'DELETE' });
       records = records.filter(r => r.id !== id);
@@ -1520,6 +1968,10 @@
 
     let targetRowIdForImage = null;
     function attachImageToRow(id) {
+      const rec = records.find(r => r.id === id);
+      if (rec && isPastYear(rec.date)) {
+        return alert('지난 연도 데이터는 읽기 전용입니다.');
+      }
       targetRowIdForImage = id;
       document.getElementById('rowImageFileInput').click();
     }
@@ -1571,11 +2023,11 @@
     // ----------------------------------------------------
     // VIEW 2: Income & Sponsorship Logic
     // ----------------------------------------------------
-    let currentIncomeYearFilter = 'ALL';
+    let currentIncomeYearFilter = String(new Date().getFullYear());
 
-    function setIncomeYearFilter(yearVal) {
+    async function setIncomeYearFilter(yearVal) {
       currentIncomeYearFilter = yearVal;
-      renderIncomeTable();
+      await loadIncomeData();
     }
 
     function getYearFilteredIncomeRecords() {
@@ -1585,7 +2037,9 @@
 
     async function loadIncomeData() {
       try {
-        const res = await fetch('/api/income');
+        const y = currentIncomeYearFilter || String(new Date().getFullYear());
+        const url = y === 'ALL' ? '/api/income' : `/api/income?year=${encodeURIComponent(y)}`;
+        const res = await fetch(url);
         const data = await res.json();
         incomeRecords = data.records || [];
         renderIncomeTable();
@@ -1635,8 +2089,12 @@
       if (currentIncomeFilter === 'CASH') filtered = yearRecs.filter(r => !r.isInKind);
       if (currentIncomeFilter === 'KIND') filtered = yearRecs.filter(r => r.isInKind);
 
+      const incomeYearReadOnly = currentIncomeYearFilter !== 'ALL' && isPastYear(currentIncomeYearFilter);
+      const btnOpenIncome = document.getElementById('btnOpenIncomeModal');
+      if (btnOpenIncome) btnOpenIncome.disabled = incomeYearReadOnly;
+
       const yearLabel = currentIncomeYearFilter === 'ALL' ? '전체' : `${currentIncomeYearFilter}년`;
-      badge.innerText = `총 ${filtered.length}건 (${yearLabel} / 전체 ${incomeRecords.length}건)`;
+      badge.innerText = `총 ${filtered.length}건 (${yearLabel}${incomeYearReadOnly ? ' · 읽기전용' : ''} / 전체 ${incomeRecords.length}건)`;
 
       if (filtered.length === 0) {
         tbody.innerHTML = `<tr><td colspan="10" class="py-12 text-center text-yds-ink-400 font-mono">해당 조건의 수입 및 찬조 내역이 없습니다. [+ 수입/찬조 등록]을 클릭하세요.</td></tr>`;
@@ -1666,10 +2124,12 @@
             <td class="py-2.5 px-3 text-right font-mono font-bold ${isKind ? 'text-amber-700' : 'text-emerald-700'}">${Number(r.amount || 0).toLocaleString()}원</td>
             <td class="py-2.5 px-3 text-yds-ink-600">${r.memo || '-'}</td>
             <td class="py-2.5 px-2 text-center">
-              <div class="flex items-center justify-center gap-1">
-                <button onclick="editIncomeRecord('${r.id}')" class="p-1 rounded text-yds-ink-500 hover:text-yds-pineTeal-600 hover:bg-yds-ivory" title="수정"><i data-lucide="edit-3" class="w-3.5 h-3.5"></i></button>
-                <button onclick="deleteIncomeRecord('${r.id}')" class="p-1 rounded text-yds-ink-500 hover:text-rose-600 hover:bg-rose-50" title="삭제"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
-              </div>
+              ${isPastYear(r.date)
+                ? `<span class="text-[10px] font-mono text-yds-ink-400" title="지난 연도 읽기 전용">읽기전용</span>`
+                : `<div class="flex items-center justify-center gap-1">
+                    <button onclick="editIncomeRecord('${r.id}')" class="p-1 rounded text-yds-ink-500 hover:text-yds-pineTeal-600 hover:bg-yds-ivory" title="수정"><i data-lucide="edit-3" class="w-3.5 h-3.5"></i></button>
+                    <button onclick="deleteIncomeRecord('${r.id}')" class="p-1 rounded text-yds-ink-500 hover:text-rose-600 hover:bg-rose-50" title="삭제"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+                  </div>`}
             </td>
           </tr>
         `;
@@ -1758,6 +2218,9 @@
       if (!payload.itemName) {
         return alert('품목명 또는 적요를 입력해주세요.');
       }
+      if (isPastYear(payload.date)) {
+        return alert('지난 연도 데이터는 등록하거나 수정할 수 없습니다.');
+      }
 
       try {
         if (id) {
@@ -1782,10 +2245,17 @@
 
     function editIncomeRecord(id) {
       const r = incomeRecords.find(x => x.id === id);
+      if (r && isPastYear(r.date)) {
+        return alert('지난 연도 데이터는 읽기 전용입니다.');
+      }
       if (r) openIncomeModal(r);
     }
 
     async function deleteIncomeRecord(id) {
+      const r = incomeRecords.find(x => x.id === id);
+      if (r && isPastYear(r.date)) {
+        return alert('지난 연도 데이터는 읽기 전용입니다.');
+      }
       if (!confirm('이 수입/찬조 내역을 삭제하시겠습니까?')) return;
       try {
         await fetch(`/api/income/${id}`, { method: 'DELETE' });
@@ -1804,8 +2274,15 @@
         const data = await res.json();
         currentBudgetSummary = data;
 
+        const budgetReadOnly = isPastYear(year);
         const titleEl = document.getElementById('budgetViewTitle');
-        if (titleEl) titleEl.innerText = `${year}년 교회 유년부 연간 예산 책정 및 집행현황`;
+        if (titleEl) titleEl.innerText = `${year}년 교회 유년부 연간 예산 책정 및 집행현황${budgetReadOnly ? ' (읽기 전용)' : ''}`;
+        const btnTotal = document.getElementById('btnBudgetTotalModal');
+        const btnImport = document.getElementById('btnBudgetExcelImport');
+        const btnSave = document.getElementById('btnSaveAllBudgets');
+        if (btnTotal) btnTotal.disabled = budgetReadOnly;
+        if (btnImport) btnImport.disabled = budgetReadOnly;
+        if (btnSave) btnSave.disabled = budgetReadOnly;
 
         document.getElementById('budgetTotalAmountText').innerText = `${data.totalBudget.toLocaleString()} 원`;
         document.getElementById('budgetTotalSpentText').innerText = `${data.totalSpent.toLocaleString()} 원`;
@@ -1826,6 +2303,10 @@
         return;
       }
 
+      const budgetReadOnly = currentBudgetSummary && isPastYear(currentBudgetSummary.year);
+      const disAttr = budgetReadOnly ? 'disabled' : '';
+      const roClass = budgetReadOnly ? 'bg-yds-canvas text-yds-ink-500 cursor-not-allowed' : 'bg-white text-yds-ink-900';
+
       tbody.innerHTML = items.map(item => {
         const burn = item.burnRate;
         let burnBadgeClass = 'text-yds-pineTeal-700 bg-yds-pineTeal-50';
@@ -1844,20 +2325,24 @@
             <td class="py-2.5 px-3 font-semibold text-yds-ink-900">${item.codeLabel}</td>
             <td class="py-2.5 px-3 text-yds-ink-500 font-mono">${item.category}</td>
             <td class="py-2.5 px-3 text-right">
-              <input type="number" id="budget_amt_${item.code}" value="${item.budgetAmount}" onchange="handleBudgetAmountInput('${item.code}', this.value)" class="bg-white border border-yds-borderStrong rounded px-2.5 py-1 text-right font-mono font-bold text-yds-ink-900 text-xs w-full focus:outline-none focus:border-yds-pineTeal-500 shadow-2xs">
+              <div class="flex items-center justify-end gap-1">
+                <input type="number" ${disAttr} step="0.1" id="budget_amt_${item.code}" value="${Math.round((item.budgetAmount / 10000) * 100) / 100}" oninput="handleBudgetAmountInput('${item.code}', this.value)" class="${roClass} border border-yds-borderStrong rounded px-2 py-1 text-right font-mono font-bold text-xs w-24 focus:outline-none focus:border-yds-pineTeal-500 shadow-2xs">
+                <span class="text-[11px] text-yds-ink-500 font-mono">만원</span>
+              </div>
+              <div id="budget_won_${item.code}" class="text-[10px] font-mono text-yds-ink-400 mt-0.5">${item.budgetAmount.toLocaleString()}원</div>
             </td>
             <td class="py-2.5 px-3 text-right font-mono text-yds-ink-700">${item.actualSpent.toLocaleString()}원</td>
-            <td class="py-2.5 px-3 text-right font-mono font-bold ${item.remaining >= 0 ? 'text-yds-pineTeal-700' : 'text-rose-600'}">${item.remaining.toLocaleString()}원</td>
+            <td id="budget_rem_${item.code}" class="py-2.5 px-3 text-right font-mono font-bold ${item.remaining >= 0 ? 'text-yds-pineTeal-700' : 'text-rose-600'}">${item.remaining.toLocaleString()}원</td>
             <td class="py-2.5 px-3">
               <div class="flex items-center gap-2">
                 <div class="w-16 bg-yds-ivory h-1.5 rounded-full overflow-hidden border border-yds-border flex-1">
-                  <div class="${barColor} h-full" style="width: ${Math.min(burn, 100)}%"></div>
+                  <div id="budget_bar_${item.code}" class="${barColor} h-full" style="width: ${Math.min(burn, 100)}%"></div>
                 </div>
-                <span class="text-[11px] font-mono px-1.5 py-0.5 rounded ${burnBadgeClass} whitespace-nowrap">${burn}%</span>
+                <span id="budget_burn_${item.code}" class="text-[11px] font-mono px-1.5 py-0.5 rounded ${burnBadgeClass} whitespace-nowrap">${burn}%</span>
               </div>
             </td>
             <td class="py-2.5 px-3">
-              <input type="text" id="budget_memo_${item.code}" value="${item.memo || ''}" onchange="handleBudgetMemoInput('${item.code}', this.value)" placeholder="비고 입력" class="bg-white border border-yds-border rounded px-2 py-1 text-xs text-yds-ink-700 w-full focus:outline-none focus:border-yds-pineTeal-500">
+              <input type="text" ${disAttr} id="budget_memo_${item.code}" value="${item.memo || ''}" onchange="handleBudgetMemoInput('${item.code}', this.value)" placeholder="${budgetReadOnly ? '' : '비고 입력'}" class="${budgetReadOnly ? 'bg-yds-canvas text-yds-ink-500 cursor-not-allowed' : 'bg-white text-yds-ink-700'} border border-yds-border rounded px-2 py-1 text-xs w-full focus:outline-none focus:border-yds-pineTeal-500">
             </td>
           </tr>
         `;
@@ -1869,10 +2354,41 @@
       if (!currentBudgetSummary) return;
       const target = currentBudgetSummary.items.find(i => i.code === code);
       if (target) {
-        target.budgetAmount = Number(val) || 0;
+        const manwon = Number(val) || 0;
+        target.budgetAmount = Math.round(manwon * 10000);
         target.remaining = target.budgetAmount - target.actualSpent;
         target.burnRate = target.budgetAmount > 0 ? Math.round((target.actualSpent / target.budgetAmount) * 1000) / 10 : 0;
-        
+
+        const wonEl = document.getElementById(`budget_won_${code}`);
+        if (wonEl) wonEl.innerText = `${target.budgetAmount.toLocaleString()}원`;
+
+        const remEl = document.getElementById(`budget_rem_${code}`);
+        if (remEl) {
+          remEl.innerText = `${target.remaining.toLocaleString()}원`;
+          remEl.className = `py-2.5 px-3 text-right font-mono font-bold ${target.remaining >= 0 ? 'text-yds-pineTeal-700' : 'text-rose-600'}`;
+        }
+
+        const burn = target.burnRate;
+        const barEl = document.getElementById(`budget_bar_${code}`);
+        const burnEl = document.getElementById(`budget_burn_${code}`);
+        let burnBadgeClass = 'text-yds-pineTeal-700 bg-yds-pineTeal-50';
+        let barColor = 'bg-yds-pineTeal-500';
+        if (burn > 80 && burn <= 100) {
+          burnBadgeClass = 'text-amber-700 bg-amber-50';
+          barColor = 'bg-amber-500';
+        } else if (burn > 100) {
+          burnBadgeClass = 'text-rose-700 bg-rose-50 font-bold';
+          barColor = 'bg-rose-600';
+        }
+        if (barEl) {
+          barEl.className = `${barColor} h-full`;
+          barEl.style.width = `${Math.min(burn, 100)}%`;
+        }
+        if (burnEl) {
+          burnEl.className = `text-[11px] font-mono px-1.5 py-0.5 rounded ${burnBadgeClass} whitespace-nowrap`;
+          burnEl.innerText = `${burn}%`;
+        }
+
         let total = 0;
         currentBudgetSummary.items.forEach(i => total += i.budgetAmount);
         currentBudgetSummary.totalBudget = total;
@@ -1880,8 +2396,12 @@
         currentBudgetSummary.overallBurnRate = total > 0 ? Math.round((currentBudgetSummary.totalSpent / total) * 1000) / 10 : 0;
 
         document.getElementById('budgetTotalAmountText').innerText = `${total.toLocaleString()} 원`;
-        document.getElementById('budgetTotalRemainingText').innerText = `${currentBudgetSummary.totalRemaining.toLocaleString()} 원`;
+        const totalRemEl = document.getElementById('budgetTotalRemainingText');
+        totalRemEl.innerText = `${currentBudgetSummary.totalRemaining.toLocaleString()} 원`;
+        totalRemEl.className = `text-lg font-bold font-mono ${currentBudgetSummary.totalRemaining >= 0 ? 'text-yds-pineTeal-700' : 'text-rose-600'}`;
         document.getElementById('budgetOverallBurnRateText').innerText = `${currentBudgetSummary.overallBurnRate}%`;
+        const progEl = document.getElementById('budgetOverallProgressBar');
+        if (progEl) progEl.style.width = `${Math.min(currentBudgetSummary.overallBurnRate, 100)}%`;
       }
     }
 
@@ -1894,6 +2414,9 @@
     async function saveAllBudgets() {
       if (!currentBudgetSummary) return;
       const year = currentBudgetSummary.year;
+      if (isPastYear(year)) {
+        return alert(`${year}년도 예산은 지난 연도이므로 읽기 전용입니다.`);
+      }
       const payload = currentBudgetSummary.items.map(item => ({
         code: item.code,
         codeLabel: item.codeLabel,
@@ -1918,6 +2441,10 @@
 
     async function exportBudgetExcel() {
       const year = document.getElementById('budgetYearSelect').value;
+      if (isPastYear(year)) {
+        e.target.value = '';
+        return alert(`${year}년도 예산은 지난 연도이므로 읽기 전용입니다.`);
+      }
       window.location.href = `/api/budget/${year}/export-excel`;
     }
 
@@ -1926,6 +2453,10 @@
       if (!file) return;
 
       const year = document.getElementById('budgetYearSelect').value;
+      if (isPastYear(year)) {
+        e.target.value = '';
+        return alert(`${year}년도 예산은 지난 연도이므로 읽기 전용입니다.`);
+      }
       if (!confirm(`'${file.name}' 파일의 예산 데이터를 ${year}년도 예산으로 불러오시겠습니까?`)) {
         e.target.value = '';
         return;
@@ -1983,6 +2514,13 @@
       }
     }
 
+    function updateTotalBudgetWonPreview() {
+      const manwon = Number(document.getElementById('totalAnnualBudgetAmount').value) || 0;
+      const won = Math.round(manwon * 10000);
+      const preview = document.getElementById('totalBudgetWonPreview');
+      if (preview) preview.innerText = `= ${won.toLocaleString()} 원 (33개 과목 자동 배분)`;
+    }
+
     async function openTotalBudgetModal() {
       const modal = document.getElementById('totalBudgetModal');
       const yearSelect = document.getElementById('budgetYearSelect');
@@ -1992,13 +2530,14 @@
         const res = await fetch(`/api/budget/${targetYear}`);
         const data = await res.json();
         if (data && data.totalBudget > 0) {
-          document.getElementById('totalAnnualBudgetAmount').value = data.totalBudget;
+          document.getElementById('totalAnnualBudgetAmount').value = Math.round((data.totalBudget / 10000) * 100) / 100;
         } else {
-          document.getElementById('totalAnnualBudgetAmount').value = 9000000;
+          document.getElementById('totalAnnualBudgetAmount').value = 900;
         }
       } catch (e) {
-        document.getElementById('totalAnnualBudgetAmount').value = 9000000;
+        document.getElementById('totalAnnualBudgetAmount').value = 900;
       }
+      updateTotalBudgetWonPreview();
       modal.classList.remove('hidden');
       lucide.createIcons();
     }
@@ -2009,9 +2548,13 @@
 
     async function applyAndSaveTotalBudget() {
       const year = document.getElementById('totalBudgetYear').value;
-      const totalAmount = Number(document.getElementById('totalAnnualBudgetAmount').value) || 0;
+      if (isPastYear(year)) {
+        return alert(`${year}년도 예산은 지난 연도이므로 읽기 전용입니다.`);
+      }
+      const manwon = Number(document.getElementById('totalAnnualBudgetAmount').value) || 0;
+      const totalAmount = Math.round(manwon * 10000);
       if (totalAmount <= 0) {
-        alert('1년 총 예산액을 0원보다 크게 입력해주세요.');
+        alert('1년 총 예산액을 0만원보다 크게 입력해주세요.');
         return;
       }
 
@@ -2174,6 +2717,10 @@
         return;
       }
 
+      const budgetReadOnly = currentBudgetSummary && isPastYear(currentBudgetSummary.year);
+      const disAttr = budgetReadOnly ? 'disabled' : '';
+      const roClass = budgetReadOnly ? 'bg-yds-canvas text-yds-ink-500 cursor-not-allowed' : 'bg-white text-yds-ink-900';
+
       tbody.innerHTML = items.map(item => {
         const diffSign = item.diff >= 0 ? `+${item.diff.toLocaleString()}` : item.diff.toLocaleString();
         const pctClass = item.pctChange > 0 ? 'text-amber-700' : (item.pctChange < 0 ? 'text-rose-600' : 'text-yds-ink-600');
@@ -2186,10 +2733,14 @@
             <td class="py-2.5 px-3 text-right font-mono text-yds-ink-600">${item.currentBudget.toLocaleString()}원</td>
             <td class="py-2.5 px-3 text-right font-mono font-bold text-yds-ink-800">${item.actualSpent.toLocaleString()}원</td>
             <td class="py-2.5 px-3 text-right">
-              <input type="number" value="${item.proposedAmount}" onchange="handlePlanAmountChange('${item.code}', this.value)" class="bg-white border border-yds-borderStrong rounded px-2.5 py-1 text-right font-mono font-bold text-amber-800 text-xs w-full focus:outline-none focus:border-amber-600 shadow-2xs">
+              <div class="flex items-center justify-end gap-1">
+                <input type="number" step="0.1" value="${Math.round((item.proposedAmount / 10000) * 100) / 100}" oninput="handlePlanAmountChange('${item.code}', this.value)" class="bg-white border border-yds-borderStrong rounded px-2 py-1 text-right font-mono font-bold text-amber-800 text-xs w-24 focus:outline-none focus:border-amber-600 shadow-2xs">
+                <span class="text-[11px] text-yds-ink-500 font-mono">만원</span>
+              </div>
+              <div id="plan_won_${item.code}" class="text-[10px] font-mono text-yds-ink-400 mt-0.5">${item.proposedAmount.toLocaleString()}원</div>
             </td>
-            <td class="py-2.5 px-3 text-right font-mono font-semibold ${item.diff >= 0 ? 'text-emerald-700' : 'text-rose-600'}">${diffSign}원</td>
-            <td class="py-2.5 px-3 text-right font-mono ${pctClass}">${item.pctChange > 0 ? '+' : ''}${item.pctChange}%</td>
+            <td id="plan_diff_${item.code}" class="py-2.5 px-3 text-right font-mono font-semibold ${item.diff >= 0 ? 'text-emerald-700' : 'text-rose-600'}">${diffSign}원</td>
+            <td id="plan_pct_${item.code}" class="py-2.5 px-3 text-right font-mono ${pctClass}">${item.pctChange > 0 ? '+' : ''}${item.pctChange}%</td>
             <td class="py-2.5 px-3">
               <input type="text" value="${item.memo || ''}" onchange="handlePlanMemoChange('${item.code}', this.value)" class="bg-white border border-yds-border rounded px-2 py-1 text-xs text-yds-ink-700 w-full focus:outline-none focus:border-amber-600">
             </td>
@@ -2203,10 +2754,28 @@
       if (!currentSimulation) return;
       const target = currentSimulation.items.find(i => i.code === code);
       if (target) {
-        target.proposedAmount = Number(val) || 0;
+        const manwon = Number(val) || 0;
+        target.proposedAmount = Math.round(manwon * 10000);
         target.diff = target.proposedAmount - target.currentBudget;
         target.pctChange = target.currentBudget > 0 ? Math.round((target.diff / target.currentBudget) * 1000) / 10 : 0;
         target.memo = '수기 조정';
+
+        const wonEl = document.getElementById(`plan_won_${code}`);
+        if (wonEl) wonEl.innerText = `${target.proposedAmount.toLocaleString()}원`;
+
+        const diffEl = document.getElementById(`plan_diff_${code}`);
+        if (diffEl) {
+          const rowSign = target.diff >= 0 ? `+${target.diff.toLocaleString()}` : target.diff.toLocaleString();
+          diffEl.innerText = `${rowSign}원`;
+          diffEl.className = `py-2.5 px-3 text-right font-mono font-semibold ${target.diff >= 0 ? 'text-emerald-700' : 'text-rose-600'}`;
+        }
+
+        const pctEl = document.getElementById(`plan_pct_${code}`);
+        if (pctEl) {
+          const pctClass = target.pctChange > 0 ? 'text-amber-700' : (target.pctChange < 0 ? 'text-rose-600' : 'text-yds-ink-600');
+          pctEl.className = `py-2.5 px-3 text-right font-mono ${pctClass}`;
+          pctEl.innerText = `${target.pctChange > 0 ? '+' : ''}${target.pctChange}%`;
+        }
 
         let simTotal = 0;
         currentSimulation.items.forEach(i => simTotal += i.proposedAmount);
@@ -2215,7 +2784,9 @@
 
         document.getElementById('planSimulatedTotalText').innerText = `${simTotal.toLocaleString()} 원`;
         const diffSign = currentSimulation.diffTotal >= 0 ? `+${currentSimulation.diffTotal.toLocaleString()}` : currentSimulation.diffTotal.toLocaleString();
-        document.getElementById('planDiffTotalText').innerText = `${diffSign} 원`;
+        const totalDiffEl = document.getElementById('planDiffTotalText');
+        totalDiffEl.innerText = `${diffSign} 원`;
+        totalDiffEl.className = `text-lg font-bold font-mono ${currentSimulation.diffTotal >= 0 ? 'text-emerald-700' : 'text-rose-600'}`;
       }
     }
 
@@ -2228,6 +2799,9 @@
     async function applySimulatedPlanToNextYear() {
       if (!currentSimulation) return;
       const nextY = currentSimulation.nextYear;
+      if (isPastYear(nextY)) {
+        return alert(`${nextY}년도 예산은 지난 연도이므로 읽기 전용입니다.`);
+      }
       if (!confirm(`시뮬레이션된 총 ${currentSimulation.simulatedTotal.toLocaleString()}원의 예산안을 ${nextY}년도 정식 예산으로 확정하여 적용하시겠습니까?`)) return;
 
       const payload = currentSimulation.items.map(i => ({
@@ -2317,8 +2891,19 @@
       }
     }
 
+    function handleProviderChange(provider) {
+      const geminiGrp = document.getElementById('configGeminiGroup');
+      const ollamaGrp = document.getElementById('configOllamaGroup');
+      if (geminiGrp && ollamaGrp) {
+        geminiGrp.classList.toggle('hidden', provider !== 'gemini');
+        ollamaGrp.classList.toggle('hidden', provider === 'gemini');
+      }
+    }
+
     async function openConfigModal() {
       const modal = document.getElementById('configModal');
+      const providerSelect = document.getElementById('configProvider');
+      const geminiModelSelect = document.getElementById('configGeminiModel');
       const hostInput = document.getElementById('configHost');
       const modelInput = document.getElementById('configModel');
       const select = document.getElementById('configModelSelect');
@@ -2326,15 +2911,19 @@
       try {
         const cfgRes = await fetch('/api/config');
         const cfg = await cfgRes.json();
-        hostInput.value = cfg.ollamaHost;
-        modelInput.value = cfg.model;
+        const provider = cfg.aiProvider || 'gemini';
+        if (providerSelect) providerSelect.value = provider;
+        if (geminiModelSelect && cfg.geminiModel) geminiModelSelect.value = cfg.geminiModel;
+        hostInput.value = cfg.ollamaHost || '';
+        modelInput.value = cfg.model || 'gemma4:latest';
+        handleProviderChange(provider);
       } catch (e) {}
 
       if (ollamaInfo && ollamaInfo.models && ollamaInfo.models.length > 0) {
         select.innerHTML = '<option value="">-- 감지된 설치 모델 중 선택 --</option>' + ollamaInfo.models.map(m => {
           const isVision = m.capabilities && m.capabilities.includes('vision');
-          const sizeGb = (m.size / (1024 * 1024 * 1024)).toFixed(1);
-          return `<option value="${m.name}" ${m.name === modelInput.value ? 'selected' : ''}>${m.name} (${sizeGb} GB${isVision ? ' / Vision 지원' : ''})</option>`;
+          const sizeGb = m.size ? (m.size / (1024 * 1024 * 1024)).toFixed(1) + ' GB' : 'Cloud';
+          return `<option value="${m.name}" ${m.name === modelInput.value ? 'selected' : ''}>${m.name} (${sizeGb}${isVision ? ' / Vision 지원' : ''})</option>`;
         }).join('');
       } else {
         select.innerHTML = '<option value="">(연결된 모델 목록 없음 - 호스트 확인)</option>';
@@ -2352,12 +2941,14 @@
     function closeConfigModal() { document.getElementById('configModal').classList.add('hidden'); }
 
     async function saveConfig() {
+      const aiProvider = (document.getElementById('configProvider')?.value || 'gemini');
+      const geminiModel = (document.getElementById('configGeminiModel')?.value || 'gemini-2.5-flash');
       const host = document.getElementById('configHost').value.trim();
       const model = document.getElementById('configModel').value.trim();
       await fetch('/api/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ollamaHost: host, model })
+        body: JSON.stringify({ aiProvider, geminiModel, ollamaHost: host, model })
       });
       closeConfigModal();
       checkOllamaStatus();
@@ -2368,6 +2959,8 @@
       document.getElementById('imageModal').classList.remove('hidden');
     }
     function closeImageModal() { document.getElementById('imageModal').classList.add('hidden'); }
+
+    window.__getLedgerState = () => ({ records, incomeRecords });
 
     async function exportChurchExcel() {
       if (records.length === 0 && incomeRecords.length === 0) return alert('내보낼 회계 내역이 없습니다.');
@@ -2702,19 +3295,6 @@
             ${cells}
             <td class="py-2.5 px-3 text-right font-mono font-bold bg-amber-50/50 text-amber-900">${avg > 0 ? avg.toLocaleString() : '-'}</td>
             <td class="py-2.5 px-3 text-right font-mono font-bold bg-emerald-50/50 text-emerald-900">${bLatest > 0 ? bLatest.toLocaleString() : '-'}</td>
-          </tr>
-        `;
-      }).join('');
-    }
-
-        return `
-          <tr class="hover:bg-yds-canvas transition-colors">
-            <td class="py-2.5 px-3 text-center font-mono font-bold text-yds-ink-700 bg-yds-ivory/30">${cat.code}</td>
-            <td class="py-2.5 px-3 text-yds-ink-600">${cat.category}</td>
-            <td class="py-2.5 px-3 font-semibold text-yds-ink-900">${cat.label}</td>
-            ${cells}
-            <td class="py-2.5 px-3 text-right font-mono font-bold bg-amber-50/50 text-amber-900">${avg > 0 ? avg.toLocaleString() : '-'}</td>
-            <td class="py-2.5 px-3 text-right font-mono font-bold bg-emerald-50/50 text-emerald-900">${b2026 > 0 ? b2026.toLocaleString() : '-'}</td>
           </tr>
         `;
       }).join('');

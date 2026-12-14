@@ -320,7 +320,230 @@ async function generateChurchAuditPptx(records) {
   return { exportPath, exportFileName };
 }
 
+function numberToKoreanCurrency(num) {
+  const n = Math.floor(Number(num) || 0);
+  if (n <= 0) return '영';
+  const digits = ['', '일', '이', '삼', '사', '오', '육', '칠', '팔', '구'];
+  const smallUnits = ['', '십', '백', '천'];
+  const bigUnits = ['', '만', '억', '조'];
+  let result = '';
+  let bigIdx = 0;
+  let rem = n;
+  while (rem > 0) {
+    const chunk = rem % 10000;
+    if (chunk > 0) {
+      let chunkStr = '';
+      for (let i = 0; i < 4; i++) {
+        const d = Math.floor(chunk / Math.pow(10, i)) % 10;
+        if (d > 0) {
+          const dChar = (d === 1 && i > 0) ? '일' : digits[d];
+          chunkStr = dChar + smallUnits[i] + chunkStr;
+        }
+      }
+      result = chunkStr + bigUnits[bigIdx] + result;
+    }
+    rem = Math.floor(rem / 10000);
+    bigIdx++;
+  }
+  return result;
+}
+
+/**
+ * 수원 서부교회 일반회계 청구서 엑셀(.xlsx) 생성 (ㅊㄳ.jpg 원본 양식 기준)
+ */
+async function generateClaimExcel(claim) {
+  const workbook = new ExcelJS.Workbook();
+  const ws = workbook.addWorksheet('청구서', {
+    pageSetup: { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 1 }
+  });
+
+  ws.columns = [
+    { width: 15 }, // A: 적요1 / 담당회계
+    { width: 15 }, // B: 적요2 / 부장
+    { width: 15 }, // C: 적요3 / 사역원장
+    { width: 12 }, // D: 수량 / 중앙교회명
+    { width: 14 }, // E: 단가 / 중앙교회명
+    { width: 18 }  // F: 금액 / 지출원
+  ];
+
+  const thin = { style: 'thin', color: { argb: 'FF1E293B' } };
+  const med = { style: 'medium', color: { argb: 'FF0F172A' } };
+  const boxBorder = { top: thin, left: thin, bottom: thin, right: thin };
+
+  // Row 1: Title
+  ws.mergeCells('A1:F1');
+  const titleCell = ws.getCell('A1');
+  titleCell.value = '청   구   서';
+  titleCell.font = { name: '맑은 고딕', size: 22, bold: true };
+  titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
+  ws.getRow(1).height = 42;
+
+  // Row 2-3: 결재 / 교회 / 지출원
+  ws.mergeCells('A2:C2');
+  ws.getCell('A2').value = '결   재';
+  ws.getCell('A2').font = { name: '맑은 고딕', size: 11, bold: true };
+  ws.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle' };
+
+  ws.mergeCells('D2:E4');
+  const yr = claim.fiscalYear || new Date().getFullYear();
+  ws.getCell('D2').value = `${yr} 년도\n수원\n서부교회\n일반회계`;
+  ws.getCell('D2').font = { name: '맑은 고딕', size: 11, bold: true };
+  ws.getCell('D2').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+
+  ws.getCell('F2').value = '지출원';
+  ws.getCell('F2').font = { name: '맑은 고딕', size: 11, bold: true };
+  ws.getCell('F2').alignment = { horizontal: 'center', vertical: 'middle' };
+  ws.mergeCells('F3:F4');
+  ws.getCell('F3').value = claim.disbursementOfficer || '';
+  ws.getCell('F3').font = { name: '맑은 고딕', size: 11 };
+  ws.getCell('F3').alignment = { horizontal: 'center', vertical: 'middle' };
+
+  ws.getCell('A3').value = '담당회계';
+  ws.getCell('B3').value = '부장';
+  ws.getCell('C3').value = '사역원장';
+  ['A3', 'B3', 'C3'].forEach(addr => {
+    ws.getCell(addr).font = { name: '맑은 고딕', size: 10, bold: true };
+    ws.getCell(addr).alignment = { horizontal: 'center', vertical: 'middle' };
+  });
+
+  ws.getCell('A4').value = claim.accountantName ? `${claim.accountantName}\n${claim.accountantApprovedAt ? '(승인)' : ''}` : '';
+  ws.getCell('B4').value = claim.directorName ? `${claim.directorName}\n${claim.directorApprovedAt ? '(승인)' : ''}` : '';
+  ws.getCell('C4').value = claim.ministerName ? `${claim.ministerName}\n${claim.ministerApprovedAt ? '(승인)' : ''}` : '';
+  ['A4', 'B4', 'C4'].forEach(addr => {
+    ws.getCell(addr).font = { name: '맑은 고딕', size: 10 };
+    ws.getCell(addr).alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  });
+
+  ws.getRow(2).height = 24;
+  ws.getRow(3).height = 24;
+  ws.getRow(4).height = 48;
+
+  // Row 5: 청구부서
+  ws.mergeCells('A5:F5');
+  ws.getCell('A5').value = `청구부서 : (  ${claim.departmentGroup || '교육'}  )사역원  (  ${claim.departmentName || '유년'}  )${claim.departmentType || '부'}`;
+  ws.getCell('A5').font = { name: '맑은 고딕', size: 11, bold: true };
+  ws.getCell('A5').alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+  ws.getRow(5).height = 30;
+
+  // Row 6: 일금 + 입금계좌
+  const total = Number(claim.totalAmount) || 0;
+  const korAmt = numberToKoreanCurrency(total);
+  ws.mergeCells('A6:F6');
+  ws.getCell('A6').value = `일금 :   ${total.toLocaleString()}  (${korAmt})   원정`;
+  ws.getCell('A6').font = { name: '맑은 고딕', size: 13, bold: true };
+  ws.getCell('A6').alignment = { horizontal: 'center', vertical: 'middle' };
+  ws.getRow(6).height = 38;
+
+  ws.mergeCells('A7:F7');
+  ws.getCell('A7').value = `입금계좌 : ${claim.bankName || ''} ${claim.bankAccount || ''}`.trim();
+  ws.getCell('A7').font = { name: '맑은 고딕', size: 11 };
+  ws.getCell('A7').alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+  ws.getRow(7).height = 28;
+
+  // Row 8-9: 청구합니다 / 영수합니다
+  ws.mergeCells('A8:C8');
+  ws.getCell('A8').value = '위 금액을 다음과 같이 청구합니다';
+  ws.getCell('A8').font = { name: '맑은 고딕', size: 10, bold: true };
+  ws.getCell('A8').alignment = { horizontal: 'center', vertical: 'middle' };
+
+  ws.mergeCells('D8:F8');
+  ws.getCell('D8').value = '위 금액을 정히 영수합니다';
+  ws.getCell('D8').font = { name: '맑은 고딕', size: 10, bold: true };
+  ws.getCell('D8').alignment = { horizontal: 'center', vertical: 'middle' };
+  ws.getRow(8).height = 28;
+
+  const fmtDotDate = (d) => {
+    if (!d) return '202  .    .    .';
+    const parts = String(d).split('-');
+    return parts.length === 3 ? `${parts[0]} . ${Number(parts[1])} . ${Number(parts[2])} .` : d;
+  };
+  ws.mergeCells('A9:C9');
+  ws.getCell('A9').value = fmtDotDate(claim.claimDate);
+  ws.getCell('A9').font = { name: '맑은 고딕', size: 12 };
+  ws.getCell('A9').alignment = { horizontal: 'center', vertical: 'middle' };
+
+  ws.mergeCells('D9:F9');
+  ws.getCell('D9').value = fmtDotDate(claim.receiptDate);
+  ws.getCell('D9').font = { name: '맑은 고딕', size: 12 };
+  ws.getCell('D9').alignment = { horizontal: 'center', vertical: 'middle' };
+  ws.getRow(9).height = 36;
+
+  // Row 10: 청구내용 헤더
+  ws.mergeCells('A10:F10');
+  ws.getCell('A10').value = '청   구   내   용';
+  ws.getCell('A10').font = { name: '맑은 고딕', size: 11, bold: true };
+  ws.getCell('A10').alignment = { horizontal: 'center', vertical: 'middle' };
+  ws.getCell('A10').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
+  ws.getRow(10).height = 26;
+
+  // Row 11: 적요 / 수량 / 단가 / 금액
+  ws.mergeCells('A11:C11');
+  ws.getCell('A11').value = '적   요';
+  ws.getCell('D11').value = '수 량';
+  ws.getCell('E11').value = '단 가';
+  ws.getCell('F11').value = '금 액';
+  ['A11', 'D11', 'E11', 'F11'].forEach(addr => {
+    ws.getCell(addr).font = { name: '맑은 고딕', size: 10, bold: true };
+    ws.getCell(addr).alignment = { horizontal: 'center', vertical: 'middle' };
+  });
+  ws.getRow(11).height = 24;
+
+  // Rows 12..18 (최소 7행 보장)
+  const items = Array.isArray(claim.items) ? claim.items : [];
+  const rowCount = Math.max(7, items.length);
+  for (let i = 0; i < rowCount; i++) {
+    const rIdx = 12 + i;
+    ws.mergeCells(`A${rIdx}:C${rIdx}`);
+    const it = items[i];
+    if (it) {
+      const label = it.codeLabel ? `${it.codeLabel}${it.detail ? ' - ' + it.detail : ''}` : (it.detail || '');
+      ws.getCell(`A${rIdx}`).value = label;
+      ws.getCell(`D${rIdx}`).value = it.quantity ? Number(it.quantity) : '';
+      ws.getCell(`E${rIdx}`).value = it.unitPrice ? Number(it.unitPrice) : '';
+      ws.getCell(`F${rIdx}`).value = Number(it.amount) || 0;
+      ws.getCell(`E${rIdx}`).numFmt = '#,##0';
+      ws.getCell(`F${rIdx}`).numFmt = '#,##0';
+    }
+    ws.getCell(`A${rIdx}`).alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+    ws.getCell(`D${rIdx}`).alignment = { horizontal: 'center', vertical: 'middle' };
+    ws.getCell(`E${rIdx}`).alignment = { horizontal: 'right', vertical: 'middle' };
+    ws.getCell(`F${rIdx}`).alignment = { horizontal: 'right', vertical: 'middle' };
+    ['A', 'D', 'E', 'F'].forEach(c => {
+      ws.getCell(`${c}${rIdx}`).font = { name: '맑은 고딕', size: 10 };
+    });
+    ws.getRow(rIdx).height = 26;
+  }
+
+  const lastDataRow = 11 + rowCount;
+  // Apply borders to A2:F{lastDataRow}
+  for (let r = 2; r <= lastDataRow; r++) {
+    for (let c = 1; c <= 6; c++) {
+      const cell = ws.getCell(r, c);
+      cell.border = {
+        top: r === 2 ? med : thin,
+        bottom: r === lastDataRow ? med : thin,
+        left: c === 1 ? med : thin,
+        right: c === 6 ? med : thin
+      };
+    }
+  }
+
+  // Footer note
+  const noteRow = lastDataRow + 1;
+  ws.mergeCells(`A${noteRow}:F${noteRow}`);
+  ws.getCell(`A${noteRow}`).value = '* 결재란에 성명을 써주시면 감사하겠습니다';
+  ws.getCell(`A${noteRow}`).font = { name: '맑은 고딕', size: 10, bold: true };
+  ws.getCell(`A${noteRow}`).alignment = { horizontal: 'left', vertical: 'middle' };
+  ws.getRow(noteRow).height = 24;
+
+  const exportFileName = `청구서_${yr}_${claim.claimDate || 'draft'}_${claim.id.slice(-4)}.xlsx`;
+  const exportPath = path.join(__dirname, '..', 'uploads', exportFileName);
+  await workbook.xlsx.writeFile(exportPath);
+  return { exportPath, exportFileName };
+}
+
 module.exports = {
   generateChurchLedgerExcel,
   generateChurchAuditPptx,
+  generateClaimExcel,
 };

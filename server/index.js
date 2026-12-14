@@ -6,7 +6,7 @@ const fs = require('fs');
 const axios = require('axios');
 const ExcelJS = require('exceljs');
 const { PDFDocument, rgb } = require('pdf-lib');
-const { generateChurchLedgerExcel, generateChurchAuditPptx } = require('./church_exporter');
+const { generateChurchLedgerExcel, generateChurchAuditPptx, generateClaimExcel } = require('./church_exporter');
 const { ALL_CHURCH_CODES, ALL_INCOME_CODES, inferChurchCode } = require('./church_rules');
 const {
   getAllReceipts,
@@ -27,11 +27,32 @@ const {
   getIncomeSummary,
   exportDatabaseBackup,
   restoreDatabaseBackup,
-  getMultiYearAnalytics
+  getMultiYearAnalytics,
+  getAllClaims,
+  getClaimById,
+  insertClaim,
+  updateClaim,
+  deleteClaim,
+  getApprovalPins,
+  getApprovalPinStatus,
+  saveApprovalPins
 } = require('./db');
 
 const app = express();
 const PORT = process.env.PORT || 3980;
+
+function isPastYear(val) {
+  if (val === null || val === undefined || val === '') return false;
+  const m = String(val).match(/\d{4}/);
+  return m ? Number(m[0]) < new Date().getFullYear() : false;
+}
+
+function pastYearForbidden(res, label = '지난 연도') {
+  return res.status(403).json({
+    success: false,
+    error: `${label} 데이터는 읽기 전용입니다. (현재 연도 ${new Date().getFullYear()}년 이상만 수정 가능)`
+  });
+}
 
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
@@ -205,8 +226,12 @@ app.post('/api/receipts/parse', upload.single('receipt'), async (req, res) => {
 // 2-1. Receipts Database Endpoints (SQLite Persistence)
 app.get('/api/receipts', (req, res) => {
   try {
+    const year = req.query.year;
     const list = getAllReceipts();
-    res.json(list);
+    const filtered = year && /^\d{4}$/.test(year)
+      ? list.filter((r) => (r.date || '').startsWith(`${year}-`))
+      : list;
+    res.json(filtered);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -214,6 +239,8 @@ app.get('/api/receipts', (req, res) => {
 
 app.post('/api/receipts/manual', (req, res) => {
   try {
+    const targetDate = req.body.date || new Date().toISOString().split('T')[0];
+    if (isPastYear(targetDate)) return pastYearForbidden(res, `${targetDate.slice(0, 4)}년`);
     const newId = `rec_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const inferred = inferChurchCode(req.body.merchant, req.body.items, req.body.memo);
     const item = insertReceipt({
@@ -240,6 +267,10 @@ app.post('/api/receipts/manual', (req, res) => {
 
 app.put('/api/receipts/:id', (req, res) => {
   try {
+    const existing = getReceiptById(req.params.id);
+    if ((existing && isPastYear(existing.date)) || isPastYear(req.body?.date)) {
+      return pastYearForbidden(res);
+    }
     const updated = updateReceipt(req.params.id, req.body);
     if (!updated) return res.status(404).json({ error: '영수증을 찾을 수 없습니다.' });
     res.json({ success: true, record: updated });
@@ -250,6 +281,10 @@ app.put('/api/receipts/:id', (req, res) => {
 
 app.delete('/api/receipts/:id', (req, res) => {
   try {
+    const existing = getReceiptById(req.params.id);
+    if (existing && isPastYear(existing.date)) {
+      return pastYearForbidden(res);
+    }
     deleteReceipt(req.params.id);
     res.json({ success: true });
   } catch (err) {
@@ -266,7 +301,33 @@ app.post('/api/receipts/clear', (req, res) => {
   }
 });
 
-// 2-2. Church Code Master & Real-time Recommendation
+// 2-2. Church Code Master, Shared Fiscal Years & Real-time Recommendation
+app.get('/api/years', (req, res) => {
+  try {
+    const { db } = require('./db');
+    const curY = new Date().getFullYear();
+    const rows = db.prepare(`
+      SELECT DISTINCT CAST(SUBSTR(date, 1, 4) AS INTEGER) AS y FROM receipts WHERE date IS NOT NULL AND length(date) >= 4
+      UNION
+      SELECT DISTINCT year AS y FROM budget_items WHERE year IS NOT NULL
+      UNION
+      SELECT DISTINCT CAST(SUBSTR(date, 1, 4) AS INTEGER) AS y FROM income_records WHERE date IS NOT NULL AND length(date) >= 4
+      UNION
+      SELECT DISTINCT CAST(SUBSTR(bulletin_date, 1, 4) AS INTEGER) AS y FROM bulletins WHERE bulletin_date IS NOT NULL AND length(bulletin_date) >= 4
+      ORDER BY y DESC
+    `).all();
+    const set = new Set([curY]);
+    for (const r of rows) {
+      const y = parseInt(r.y, 10);
+      if (y >= 2000 && y <= 2099) set.add(y);
+    }
+    const years = Array.from(set).sort((a, b) => b - a);
+    res.json({ years, latestYear: years[0] || curY });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.get('/api/church/codes', (req, res) => {
   res.json(ALL_CHURCH_CODES);
 });
@@ -288,6 +349,7 @@ app.post('/api/budget/apply-plan', (req, res) => {
     if (!year || !Array.isArray(items)) {
       return res.status(400).json({ error: 'year와 items 배열이 필요합니다.' });
     }
+    if (isPastYear(year)) return pastYearForbidden(res, `${year}년`);
     const normalized = items.map(i => ({
       code: i.code,
       codeLabel: i.codeLabel,
@@ -323,6 +385,8 @@ app.get('/api/budget/:year', (req, res) => {
 
 app.post('/api/budget/:year', (req, res) => {
   try {
+    const year = parseInt(req.params.year, 10) || new Date().getFullYear();
+    if (isPastYear(year)) return pastYearForbidden(res, `${year}년`);
     const { items } = req.body;
     if (!Array.isArray(items)) {
       return res.status(400).json({ error: 'items 배열이 필요합니다.' });
@@ -431,6 +495,7 @@ app.post('/api/budget/:year/import-excel', upload.single('budgetFile'), async (r
     }
 
     const year = parseInt(req.params.year, 10) || new Date().getFullYear();
+    if (isPastYear(year)) return pastYearForbidden(res, `${year}년`);
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.readFile(req.file.path);
     const ws = workbook.worksheets[0];
@@ -811,6 +876,8 @@ app.get('/api/income', (req, res) => {
 
 app.post('/api/income', (req, res) => {
   try {
+    const targetDate = req.body.date || new Date().toISOString().split('T')[0];
+    if (isPastYear(targetDate)) return pastYearForbidden(res, `${targetDate.slice(0, 4)}년`);
     const newId = `inc_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const created = insertIncome({
       id: newId,
@@ -832,6 +899,10 @@ app.post('/api/income', (req, res) => {
 
 app.put('/api/income/:id', (req, res) => {
   try {
+    const existing = getIncomeById(req.params.id);
+    if ((existing && isPastYear(existing.date)) || isPastYear(req.body?.date)) {
+      return pastYearForbidden(res);
+    }
     const updated = updateIncome(req.params.id, req.body);
     if (!updated) return res.status(404).json({ error: '수입/찬조 내역을 찾을 수 없습니다.' });
     res.json({ success: true, record: updated });
@@ -842,6 +913,10 @@ app.put('/api/income/:id', (req, res) => {
 
 app.delete('/api/income/:id', (req, res) => {
   try {
+    const existing = getIncomeById(req.params.id);
+    if (existing && isPastYear(existing.date)) {
+      return pastYearForbidden(res);
+    }
     deleteIncome(req.params.id);
     res.json({ success: true });
   } catch (err) {
@@ -1231,6 +1306,336 @@ app.post('/api/export/church-pptx', async (req, res) => {
   } catch (error) {
     console.error('교회 감사증빙 PPTX 내보내기 에러:', error);
     res.status(500).json({ error: error.message });
+  }
+});
+
+// 7.5 Weekly Bulletin Archive & Recap Endpoints (Local Express Parity)
+app.get('/api/bulletins', (req, res) => {
+  try {
+    const { db } = require('./db');
+    const year = req.query.year;
+    const q = String(req.query.q || '').trim();
+    let sql = `SELECT * FROM bulletins WHERE 1=1`;
+    const params = [];
+    if (year && /^\d{4}$/.test(year)) {
+      sql += ` AND bulletin_date LIKE ?`;
+      params.push(`${year}-%`);
+    }
+    if (q) {
+      sql += ` AND (sermon_title LIKE ? OR scripture LIKE ? OR this_week_activity LIKE ? OR announcements LIKE ? OR raw_text LIKE ?)`;
+      const like = `%${q}%`;
+      params.push(like, like, like, like, like);
+    }
+    sql += ` ORDER BY bulletin_date DESC, created_at DESC`;
+    const rows = db.prepare(sql).all(...params).map((r) => ({
+      id: r.id,
+      bulletinDate: r.bulletin_date || '',
+      issueNo: r.issue_no || '',
+      fileName: r.file_name || '',
+      sermonTitle: r.sermon_title || '',
+      scripture: r.scripture || '',
+      preacher: r.preacher || '',
+      thisWeekActivity: r.this_week_activity || '',
+      nextWeekActivity: r.next_week_activity || '',
+      announcements: r.announcements || '',
+      memoryVerse: r.memory_verse || '',
+      sundayOffering: Number(r.sunday_offering) || 0,
+      thanksOffering: Number(r.thanks_offering) || 0,
+      totalOffering: Number(r.total_offering) || 0,
+      totalEnrolled: Number(r.total_enrolled) || 0,
+      totalAttendance: Number(r.total_attendance) || 0,
+      totalScore: Number(r.total_score) || 0,
+      classStats: (() => { try { return JSON.parse(r.class_stats_json || '[]'); } catch { return []; } })(),
+      rawText: r.raw_text || '',
+      createdAt: r.created_at || ''
+    }));
+    res.json({ success: true, data: rows });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/bulletins', (req, res) => {
+  try {
+    const { db } = require('./db');
+    const b = req.body || {};
+    const id = b.id || `bul_${b.bulletinDate || Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const createdAt = new Date().toISOString();
+    db.prepare(`
+      INSERT OR REPLACE INTO bulletins
+      (id, bulletin_date, issue_no, file_name, sermon_title, scripture, preacher, this_week_activity, next_week_activity, announcements, memory_verse, sunday_offering, thanks_offering, total_offering, total_enrolled, total_attendance, total_score, class_stats_json, raw_text, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id, b.bulletinDate || '', b.issueNo || '', b.fileName || '',
+      b.sermonTitle || '', b.scripture || '', b.preacher || '',
+      b.thisWeekActivity || '', b.nextWeekActivity || '', b.announcements || '', b.memoryVerse || '',
+      Number(b.sundayOffering) || 0, Number(b.thanksOffering) || 0, Number(b.totalOffering) || 0,
+      Number(b.totalEnrolled) || 0, Number(b.totalAttendance) || 0, Number(b.totalScore) || 0,
+      JSON.stringify(Array.isArray(b.classStats) ? b.classStats : []), b.rawText || '', createdAt
+    );
+    res.json({ success: true, data: { ...b, id, createdAt } });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.delete('/api/bulletins/:id', (req, res) => {
+  try {
+    const { db } = require('./db');
+    db.prepare(`DELETE FROM bulletins WHERE id = ?`).run(req.params.id);
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/bulletins/recap', async (req, res) => {
+  try {
+    const { db } = require('./db');
+    const year = parseInt(req.body.year, 10) || new Date().getFullYear();
+    const startMonth = Math.max(1, Math.min(12, parseInt(req.body.startMonth, 10) || 1));
+    const endMonth = Math.max(startMonth, Math.min(12, parseInt(req.body.endMonth, 10) || 12));
+    const startDate = `${year}-${String(startMonth).padStart(2, '0')}-01`;
+    const endDate = `${year}-${String(endMonth).padStart(2, '0')}-31`;
+
+    const bulletins = db.prepare(`SELECT * FROM bulletins WHERE bulletin_date >= ? AND bulletin_date <= ? ORDER BY bulletin_date ASC`).all(startDate, endDate).map((r) => ({
+      bulletinDate: r.bulletin_date || '',
+      issueNo: r.issue_no || '',
+      sermonTitle: r.sermon_title || '',
+      scripture: r.scripture || '',
+      preacher: r.preacher || '',
+      thisWeekActivity: r.this_week_activity || '',
+      announcements: r.announcements || '',
+      sundayOffering: Number(r.sunday_offering) || 0,
+      thanksOffering: Number(r.thanks_offering) || 0,
+      totalOffering: Number(r.total_offering) || 0,
+      totalEnrolled: Number(r.total_enrolled) || 0,
+      totalAttendance: Number(r.total_attendance) || 0,
+      totalScore: Number(r.total_score) || 0,
+      classStats: (() => { try { return JSON.parse(r.class_stats_json || '[]'); } catch { return []; } })()
+    }));
+    const expenses = db.prepare(`SELECT date, code, amount FROM receipts WHERE date >= ? AND date <= ?`).all(startDate, endDate);
+
+    const count = bulletins.length;
+    const sumSunday = bulletins.reduce((a, b) => a + b.sundayOffering, 0);
+    const sumThanks = bulletins.reduce((a, b) => a + b.thanksOffering, 0);
+    const sumOffering = bulletins.reduce((a, b) => a + b.totalOffering, 0);
+    const sumTotalScore = bulletins.reduce((a, b) => a + b.totalScore, 0);
+    const withAtt = bulletins.filter((b) => b.totalAttendance > 0);
+    const avgAttendance = withAtt.length ? Math.round((withAtt.reduce((a, b) => a + b.totalAttendance, 0) / withAtt.length) * 10) / 10 : 0;
+    const avgEnrolled = withAtt.length ? Math.round((withAtt.reduce((a, b) => a + b.totalEnrolled, 0) / withAtt.length) * 10) / 10 : 0;
+    const totalPeriodExpense = expenses.reduce((a, e) => a + (Number(e.amount) || 0), 0);
+
+    const classMap = new Map();
+    for (const b of bulletins) {
+      for (const c of (b.classStats || [])) {
+        const key = `${c.grade || ''}::${c.className || ''}`;
+        if (!classMap.has(key)) {
+          classMap.set(key, {
+            grade: c.grade || '', className: c.className || '', teacher: c.teacher || '',
+            weeks: 0, totalEnrolled: 0, totalAttendance: 0, totalScore: 0, perfectWeeks: 0
+          });
+        }
+        const agg = classMap.get(key);
+        agg.weeks += 1;
+        if (c.teacher) agg.teacher = c.teacher;
+        agg.totalEnrolled += Number(c.enrolled) || 0;
+        agg.totalAttendance += Number(c.attendance) || 0;
+        agg.totalScore += Number(c.score) || 0;
+        if (c.isPerfect) agg.perfectWeeks += 1;
+      }
+    }
+    const classTotals = Array.from(classMap.values()).map((a) => ({
+      ...a,
+      avgAttendance: a.weeks ? Math.round((a.totalAttendance / a.weeks) * 10) / 10 : 0,
+      avgScore: a.weeks ? Math.round((a.totalScore / a.weeks) * 10) / 10 : 0,
+      attendanceRate: a.totalEnrolled > 0 ? Math.round((a.totalAttendance / a.totalEnrolled) * 1000) / 10 : 0
+    }));
+
+    let aiSummary = '';
+    if (req.body.generateAiSummary && count > 0) {
+      const digest = bulletins.map((b) => `- [${b.bulletinDate}] 설교: "${b.sermonTitle}" (${b.scripture}) | 활동: ${b.thisWeekActivity || '-'} | 출석: ${b.totalAttendance}/${b.totalEnrolled} | 헌금: ${b.totalOffering.toLocaleString()}원`).join('\n');
+      const prompt = `교회 유년부 ${year}년 ${startMonth}월~${endMonth}월 사역 결산 Recap 보고서를 한국어 마크다운으로 요약해 주세요.\n주보(${count}주), 동일기간 회계지출(${totalPeriodExpense.toLocaleString()}원, ${expenses.length}건):\n${digest}`;
+      try {
+        const https = require('https');
+        const agent = new https.Agent({ rejectUnauthorized: false });
+        const aiRes = await axios.post(`${appConfig.ollamaHost}/api/generate`, { model: appConfig.model, prompt, stream: false }, { timeout: 60000, httpsAgent: agent });
+        aiSummary = aiRes.data?.response || '';
+      } catch (e) {
+        aiSummary = `⚠️ AI 리캡 생성 실패: ${e.message}`;
+      }
+    }
+
+    res.json({
+      success: true,
+      data: {
+        year, startMonth, endMonth,
+        bulletinCount: count, avgAttendance, avgEnrolled,
+        sumSundayOffering: sumSunday, sumThanksOffering: sumThanks, sumTotalOffering: sumOffering,
+        sumTotalScore, classTotals,
+        periodExpenseTotal: totalPeriodExpense, periodExpenseCount: expenses.length,
+        timeline: bulletins.map((b) => ({
+          date: b.bulletinDate, issueNo: b.issueNo, sermonTitle: b.sermonTitle,
+          scripture: b.scripture, activity: b.thisWeekActivity,
+          attendance: b.totalAttendance, enrolled: b.totalEnrolled, offering: b.totalOffering
+        })),
+        aiSummary
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 7-1. Payment Claims & 3-Step Electronic Approval (청구서 & 전자결재)
+app.get('/api/claims/pins', (req, res) => {
+  try {
+    res.json({ success: true, data: getApprovalPinStatus() });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/claims/pins', (req, res) => {
+  try {
+    const b = req.body || {};
+    const status = saveApprovalPins({
+      accountantPin: b.accountantPin,
+      directorPin: b.directorPin,
+      ministerPin: b.ministerPin
+    });
+    res.json({ success: true, data: status });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.get('/api/claims', (req, res) => {
+  try {
+    const year = req.query.year && /^\d{4}$/.test(req.query.year) ? Number(req.query.year) : null;
+    res.json({ success: true, data: getAllClaims(year) });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/claims', (req, res) => {
+  try {
+    const b = req.body || {};
+    const targetYear = b.fiscalYear || (b.claimDate ? String(b.claimDate).slice(0, 4) : new Date().getFullYear());
+    if (isPastYear(targetYear) || isPastYear(b.claimDate)) return pastYearForbidden(res, `${targetYear}년`);
+    const created = insertClaim(b);
+    res.json({ success: true, data: created });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.put('/api/claims/:id', (req, res) => {
+  try {
+    const existing = getClaimById(req.params.id);
+    if (!existing) return res.status(404).json({ success: false, error: '청구서를 찾을 수 없습니다.' });
+    const b = req.body || {};
+    if (isPastYear(existing.fiscalYear) || isPastYear(existing.claimDate) || isPastYear(b.fiscalYear) || isPastYear(b.claimDate)) {
+      return pastYearForbidden(res);
+    }
+    const updated = updateClaim(req.params.id, b);
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.delete('/api/claims/:id', (req, res) => {
+  try {
+    const existing = getClaimById(req.params.id);
+    if (!existing) return res.status(404).json({ success: false, error: '청구서를 찾을 수 없습니다.' });
+    if (isPastYear(existing.fiscalYear) || isPastYear(existing.claimDate)) {
+      return pastYearForbidden(res);
+    }
+    deleteClaim(req.params.id);
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/claims/:id/approve', (req, res) => {
+  try {
+    const existing = getClaimById(req.params.id);
+    if (!existing) return res.status(404).json({ success: false, error: '청구서를 찾을 수 없습니다.' });
+    if (isPastYear(existing.fiscalYear) || isPastYear(existing.claimDate)) {
+      return pastYearForbidden(res);
+    }
+    const { role, signerName, pin } = req.body || {};
+    const name = String(signerName || '').trim();
+    if (role !== 'submit' && !name) return res.status(400).json({ success: false, error: '결재자 성명을 입력해주세요.' });
+
+    const pins = getApprovalPins();
+    const requiredPin = role === 'accountant' ? pins.accountantPin
+      : role === 'director' ? pins.directorPin
+      : role === 'minister' ? pins.ministerPin
+      : '';
+    if (requiredPin && String(pin || '').trim() !== requiredPin) {
+      return res.status(403).json({ success: false, error: '결재자 PIN이 일치하지 않습니다.' });
+    }
+
+    const now = new Date().toISOString();
+    let patch = {};
+    if (role === 'submit') {
+      patch = { status: 'PENDING_ACCOUNTANT', rejectReason: '' };
+    } else if (role === 'accountant') {
+      patch = { accountantName: name, accountantApprovedAt: now, status: 'PENDING_DIRECTOR', rejectReason: '' };
+    } else if (role === 'director') {
+      patch = { directorName: name, directorApprovedAt: now, status: 'PENDING_MINISTER', rejectReason: '' };
+    } else if (role === 'minister') {
+      patch = { ministerName: name, ministerApprovedAt: now, status: 'APPROVED', rejectReason: '' };
+    } else {
+      return res.status(400).json({ success: false, error: '유효하지 않은 결재 단계입니다.' });
+    }
+    const updated = updateClaim(req.params.id, patch);
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/claims/:id/reject', (req, res) => {
+  try {
+    const existing = getClaimById(req.params.id);
+    if (!existing) return res.status(404).json({ success: false, error: '청구서를 찾을 수 없습니다.' });
+    if (isPastYear(existing.fiscalYear) || isPastYear(existing.claimDate)) {
+      return pastYearForbidden(res);
+    }
+    const pins = getApprovalPins();
+    const role = req.body?.role;
+    const suppliedPin = String(req.body?.pin || '').trim();
+    const rolePin = role === 'accountant' ? pins.accountantPin
+      : role === 'director' ? pins.directorPin
+      : role === 'minister' ? pins.ministerPin
+      : '';
+    if (rolePin) {
+      if (suppliedPin !== rolePin) return res.status(403).json({ success: false, error: '결재자 PIN이 일치하지 않습니다.' });
+    } else if (pins.accountantPin || pins.directorPin || pins.ministerPin) {
+      const validAny = [pins.accountantPin, pins.directorPin, pins.ministerPin].filter(Boolean).includes(suppliedPin);
+      if (!validAny) return res.status(403).json({ success: false, error: '반려하려면 결재자 PIN을 입력해주세요.' });
+    }
+    const reason = String(req.body?.reason || '').trim() || '반려됨';
+    const updated = updateClaim(req.params.id, { status: 'REJECTED', rejectReason: reason });
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.get('/api/claims/:id/export-excel', async (req, res) => {
+  try {
+    const claim = getClaimById(req.params.id);
+    if (!claim) return res.status(404).json({ success: false, error: '청구서를 찾을 수 없습니다.' });
+    const { exportPath, exportFileName } = await generateClaimExcel(claim);
+    res.download(exportPath, exportFileName);
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
   }
 });
 

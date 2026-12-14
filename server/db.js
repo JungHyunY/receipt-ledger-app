@@ -53,7 +53,66 @@ db.exec(`
     memo TEXT DEFAULT '',
     created_at TEXT
   );
+
+  CREATE TABLE IF NOT EXISTS bulletins (
+    id TEXT PRIMARY KEY,
+    bulletin_date TEXT NOT NULL,
+    issue_no TEXT DEFAULT '',
+    file_name TEXT DEFAULT '',
+    sermon_title TEXT DEFAULT '',
+    scripture TEXT DEFAULT '',
+    preacher TEXT DEFAULT '',
+    this_week_activity TEXT DEFAULT '',
+    next_week_activity TEXT DEFAULT '',
+    announcements TEXT DEFAULT '',
+    memory_verse TEXT DEFAULT '',
+    sunday_offering INTEGER DEFAULT 0,
+    thanks_offering INTEGER DEFAULT 0,
+    total_offering INTEGER DEFAULT 0,
+    total_enrolled INTEGER DEFAULT 0,
+    total_attendance INTEGER DEFAULT 0,
+    total_score INTEGER DEFAULT 0,
+    class_stats_json TEXT DEFAULT '[]',
+    raw_text TEXT DEFAULT '',
+    created_at TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS claims (
+    id TEXT PRIMARY KEY,
+    fiscal_year INTEGER NOT NULL,
+    claim_date TEXT NOT NULL,
+    receipt_date TEXT DEFAULT '',
+    department_group TEXT DEFAULT '교육',
+    department_name TEXT DEFAULT '유년',
+    department_type TEXT DEFAULT '부',
+    disbursement_officer TEXT DEFAULT '',
+    bank_name TEXT DEFAULT '카카오',
+    bank_account TEXT DEFAULT '',
+    total_amount INTEGER DEFAULT 0,
+    items_json TEXT DEFAULT '[]',
+    status TEXT DEFAULT 'DRAFT',
+    accountant_name TEXT DEFAULT '',
+    accountant_approved_at TEXT DEFAULT '',
+    director_name TEXT DEFAULT '',
+    director_approved_at TEXT DEFAULT '',
+    minister_name TEXT DEFAULT '',
+    minister_approved_at TEXT DEFAULT '',
+    reject_reason TEXT DEFAULT '',
+    memo TEXT DEFAULT '',
+    created_at TEXT,
+    updated_at TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT DEFAULT '',
+    updated_at TEXT
+  );
 `);
+
+// Safe migration for existing local SQLite databases
+try { db.exec(`ALTER TABLE bulletins ADD COLUMN total_score INTEGER DEFAULT 0;`); } catch {}
+try { db.exec(`ALTER TABLE bulletins ADD COLUMN class_stats_json TEXT DEFAULT '[]';`); } catch {}
 
 function getAllReceipts() {
   const query = db.prepare(`SELECT * FROM receipts ORDER BY date ASC, created_at ASC`);
@@ -747,5 +806,178 @@ module.exports = {
   exportDatabaseBackup,
   restoreDatabaseBackup,
   // Analytics
-  getMultiYearAnalytics
+  getMultiYearAnalytics,
+  // Claims & E-Approval
+  getAllClaims,
+  getClaimById,
+  insertClaim,
+  updateClaim,
+  deleteClaim,
+  getApprovalPins,
+  getApprovalPinStatus,
+  saveApprovalPins
 };
+
+function mapClaimRow(r) {
+  if (!r) return null;
+  let items = [];
+  try { items = JSON.parse(r.items_json || '[]'); } catch {}
+  return {
+    id: r.id,
+    fiscalYear: Number(r.fiscal_year) || new Date().getFullYear(),
+    claimDate: r.claim_date || '',
+    receiptDate: r.receipt_date || '',
+    departmentGroup: r.department_group || '교육',
+    departmentName: r.department_name || '유년',
+    departmentType: r.department_type || '부',
+    disbursementOfficer: r.disbursement_officer || '',
+    bankName: r.bank_name || '',
+    bankAccount: r.bank_account || '',
+    totalAmount: Number(r.total_amount) || 0,
+    items,
+    status: r.status || 'DRAFT',
+    accountantName: r.accountant_name || '',
+    accountantApprovedAt: r.accountant_approved_at || '',
+    directorName: r.director_name || '',
+    directorApprovedAt: r.director_approved_at || '',
+    ministerName: r.minister_name || '',
+    ministerApprovedAt: r.minister_approved_at || '',
+    rejectReason: r.reject_reason || '',
+    memo: r.memo || '',
+    createdAt: r.created_at || '',
+    updatedAt: r.updated_at || ''
+  };
+}
+
+function getAllClaims(year) {
+  const rows = year
+    ? db.prepare(`SELECT * FROM claims WHERE fiscal_year = ? ORDER BY claim_date DESC, created_at DESC`).all(Number(year))
+    : db.prepare(`SELECT * FROM claims ORDER BY claim_date DESC, created_at DESC`).all();
+  return rows.map(mapClaimRow);
+}
+
+function getClaimById(id) {
+  const row = db.prepare(`SELECT * FROM claims WHERE id = ?`).get(id);
+  return mapClaimRow(row);
+}
+
+function insertClaim(data) {
+  const now = new Date().toISOString();
+  const items = Array.isArray(data.items) ? data.items : [];
+  const totalAmount = items.reduce((s, it) => s + (Number(it.amount) || 0), 0);
+  const claimDate = data.claimDate || now.split('T')[0];
+  const fiscalYear = Number(data.fiscalYear) || Number(String(claimDate).slice(0, 4)) || new Date().getFullYear();
+  const id = data.id || `clm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+  db.prepare(`
+    INSERT INTO claims (
+      id, fiscal_year, claim_date, receipt_date, department_group, department_name, department_type,
+      disbursement_officer, bank_name, bank_account, total_amount, items_json, status,
+      accountant_name, accountant_approved_at, director_name, director_approved_at,
+      minister_name, minister_approved_at, reject_reason, memo, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    id, fiscalYear, claimDate, data.receiptDate || '',
+    data.departmentGroup || '교육', data.departmentName || '유년', data.departmentType || '부',
+    data.disbursementOfficer || '', data.bankName || '', data.bankAccount || '',
+    totalAmount, JSON.stringify(items), data.status || 'DRAFT',
+    data.accountantName || '', data.accountantApprovedAt || '',
+    data.directorName || '', data.directorApprovedAt || '',
+    data.ministerName || '', data.ministerApprovedAt || '',
+    data.rejectReason || '', data.memo || '', now, now
+  );
+  return getClaimById(id);
+}
+
+function updateClaim(id, updates) {
+  const existing = getClaimById(id);
+  if (!existing) return null;
+  const merged = { ...existing, ...updates };
+  const items = Array.isArray(merged.items) ? merged.items : [];
+  const totalAmount = items.reduce((s, it) => s + (Number(it.amount) || 0), 0);
+  const now = new Date().toISOString();
+
+  db.prepare(`
+    UPDATE claims SET
+      fiscal_year = ?, claim_date = ?, receipt_date = ?,
+      department_group = ?, department_name = ?, department_type = ?,
+      disbursement_officer = ?, bank_name = ?, bank_account = ?,
+      total_amount = ?, items_json = ?, status = ?,
+      accountant_name = ?, accountant_approved_at = ?,
+      director_name = ?, director_approved_at = ?,
+      minister_name = ?, minister_approved_at = ?,
+      reject_reason = ?, memo = ?, updated_at = ?
+    WHERE id = ?
+  `).run(
+    Number(merged.fiscalYear) || existing.fiscalYear,
+    merged.claimDate || existing.claimDate,
+    merged.receiptDate || '',
+    merged.departmentGroup || '교육',
+    merged.departmentName || '유년',
+    merged.departmentType || '부',
+    merged.disbursementOfficer || '',
+    merged.bankName || '',
+    merged.bankAccount || '',
+    totalAmount,
+    JSON.stringify(items),
+    merged.status || 'DRAFT',
+    merged.accountantName || '',
+    merged.accountantApprovedAt || '',
+    merged.directorName || '',
+    merged.directorApprovedAt || '',
+    merged.ministerName || '',
+    merged.ministerApprovedAt || '',
+    merged.rejectReason || '',
+    merged.memo || '',
+    now,
+    id
+  );
+  return getClaimById(id);
+}
+
+function deleteClaim(id) {
+  db.prepare(`DELETE FROM claims WHERE id = ?`).run(id);
+}
+
+function getApprovalPins() {
+  try {
+    const row = db.prepare(`SELECT value FROM app_settings WHERE key = 'approval_pins'`).get();
+    if (row && row.value) {
+      const parsed = JSON.parse(row.value);
+      return {
+        accountantPin: String(parsed.accountantPin || ''),
+        directorPin: String(parsed.directorPin || ''),
+        ministerPin: String(parsed.ministerPin || '')
+      };
+    }
+  } catch {}
+  return { accountantPin: '', directorPin: '', ministerPin: '' };
+}
+
+function getApprovalPinStatus() {
+  const pins = getApprovalPins();
+  return {
+    accountantSet: Boolean(pins.accountantPin),
+    directorSet: Boolean(pins.directorPin),
+    ministerSet: Boolean(pins.ministerPin)
+  };
+}
+
+function saveApprovalPins(patch = {}) {
+  const current = getApprovalPins();
+  const next = {
+    accountantPin: patch.accountantPin !== undefined ? String(patch.accountantPin).trim() : current.accountantPin,
+    directorPin: patch.directorPin !== undefined ? String(patch.directorPin).trim() : current.directorPin,
+    ministerPin: patch.ministerPin !== undefined ? String(patch.ministerPin).trim() : current.ministerPin
+  };
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO app_settings (key, value, updated_at) VALUES ('approval_pins', ?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+  `).run(JSON.stringify(next), now);
+  return {
+    accountantSet: Boolean(next.accountantPin),
+    directorSet: Boolean(next.directorPin),
+    ministerSet: Boolean(next.ministerPin)
+  };
+}
