@@ -821,7 +821,11 @@ module.exports = {
   deleteClaim,
   getApprovalPins,
   getApprovalPinStatus,
-  saveApprovalPins
+  saveApprovalPins,
+  getMasterCodes,
+  saveMasterCodes,
+  getMasterCodePassword,
+  setMasterCodePassword
 };
 
 function mapClaimRow(r) {
@@ -994,4 +998,45 @@ function saveApprovalPins(patch = {}) {
     directorSet: Boolean(next.directorPin),
     ministerSet: Boolean(next.ministerPin)
   };
+}
+
+function getMasterCodes(defaultExpense = [], defaultIncome = []) {
+  try {
+    const row = db.prepare(`SELECT value FROM app_settings WHERE key = 'master_codes'`).get();
+    if (row && row.value) {
+      const parsed = JSON.parse(row.value);
+      return {
+        expenseCodes: Array.isArray(parsed.expenseCodes) && parsed.expenseCodes.length > 0 ? parsed.expenseCodes : defaultExpense,
+        incomeCodes: Array.isArray(parsed.incomeCodes) && parsed.incomeCodes.length > 0 ? parsed.incomeCodes : defaultIncome
+      };
+    }
+  } catch {}
+  return { expenseCodes: defaultExpense, incomeCodes: defaultIncome };
+}
+
+function saveMasterCodes(expenseCodes, incomeCodes) {
+  const now = new Date().toISOString();
+  const payload = { expenseCodes, incomeCodes };
+  db.prepare(`
+    INSERT INTO app_settings (key, value, updated_at) VALUES ('master_codes', ?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+  `).run(JSON.stringify(payload), now);
+  return payload;
+}
+
+function getMasterCodePassword() {
+  try {
+    const row = db.prepare(`SELECT value FROM app_settings WHERE key = 'master_code_password'`).get();
+    return row && row.value ? String(row.value) : '';
+  } catch {
+    return '';
+  }
+}
+
+function setMasterCodePassword(pw) {
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO app_settings (key, value, updated_at) VALUES ('master_code_password', ?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+  `).run(String(pw || '').trim(), now);
 }

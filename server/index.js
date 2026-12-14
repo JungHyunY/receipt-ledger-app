@@ -35,7 +35,11 @@ const {
   deleteClaim,
   getApprovalPins,
   getApprovalPinStatus,
-  saveApprovalPins
+  saveApprovalPins,
+  getMasterCodes,
+  saveMasterCodes,
+  getMasterCodePassword,
+  setMasterCodePassword
 } = require('./db');
 
 const app = express();
@@ -329,11 +333,61 @@ app.get('/api/years', (req, res) => {
 });
 
 app.get('/api/church/codes', (req, res) => {
-  res.json(ALL_CHURCH_CODES);
+  const { expenseCodes } = getMasterCodes(ALL_CHURCH_CODES, ALL_INCOME_CODES);
+  res.json(expenseCodes);
 });
 
 app.get('/api/church/income-codes', (req, res) => {
-  res.json(ALL_INCOME_CODES);
+  const { incomeCodes } = getMasterCodes(ALL_CHURCH_CODES, ALL_INCOME_CODES);
+  res.json(incomeCodes);
+});
+
+app.get('/api/church/master/status', (req, res) => {
+  res.json({ success: true, passwordSet: Boolean(getMasterCodePassword()) });
+});
+
+app.post('/api/church/master/verify', (req, res) => {
+  const pw = String(req.body?.password || '').trim();
+  const stored = getMasterCodePassword();
+  if (!stored) {
+    if (!req.body?.setup || pw.length < 4) {
+      return res.status(400).json({ success: false, error: '최초 설정 시 4자리 이상 비밀번호를 입력해주세요.' });
+    }
+    setMasterCodePassword(pw);
+  } else if (pw !== stored) {
+    return res.status(403).json({ success: false, error: '마스터 코드 비밀번호가 일치하지 않습니다.' });
+  }
+  const codes = getMasterCodes(ALL_CHURCH_CODES, ALL_INCOME_CODES);
+  res.json({ success: true, ...codes });
+});
+
+app.post('/api/church/master/codes', (req, res) => {
+  const pw = String(req.body?.password || '').trim();
+  const stored = getMasterCodePassword();
+  if (!stored || pw !== stored) {
+    return res.status(403).json({ success: false, error: '마스터 코드 비밀번호가 일치하지 않습니다.' });
+  }
+  const cleanList = (arr) => (Array.isArray(arr) ? arr : [])
+    .map(c => ({
+      code: String(c.code || '').trim().toUpperCase(),
+      category: String(c.category || '').trim() || '기타',
+      label: String(c.label || '').trim(),
+      detail: String(c.detail || '').trim()
+    }))
+    .filter(c => c.code && c.label);
+
+  const expenseCodes = cleanList(req.body?.expenseCodes);
+  const incomeCodes = cleanList(req.body?.incomeCodes);
+  if (expenseCodes.length === 0 || incomeCodes.length === 0) {
+    return res.status(400).json({ success: false, error: '지출/수입 과목 코드는 각각 최소 1개 이상 필요합니다.' });
+  }
+  const saved = saveMasterCodes(expenseCodes, incomeCodes);
+  const newPw = String(req.body?.newPassword || '').trim();
+  if (newPw) {
+    if (newPw.length < 4) return res.status(400).json({ success: false, error: '새 비밀번호는 4자리 이상이어야 합니다.' });
+    setMasterCodePassword(newPw);
+  }
+  res.json({ success: true, ...saved });
 });
 
 app.post('/api/church/recommend-code', (req, res) => {

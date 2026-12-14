@@ -712,8 +712,75 @@ export async function onRequest(context) {
       const years = Array.from(set).sort((a, b) => b - a);
       return json({ years, latestYear: years[0] || curY });
     }
-    if (path === '/church/codes' && method === 'GET') return json(ALL_CHURCH_CODES);
-    if (path === '/church/income-codes' && method === 'GET') return json(ALL_INCOME_CODES);
+    const getMasterCodesD1 = async () => {
+      try {
+        const row = await env.DB.prepare(`SELECT value FROM app_settings WHERE key = 'master_codes'`).first();
+        if (row && row.value) {
+          const parsed = JSON.parse(row.value);
+          return {
+            expenseCodes: Array.isArray(parsed.expenseCodes) && parsed.expenseCodes.length > 0 ? parsed.expenseCodes : ALL_CHURCH_CODES,
+            incomeCodes: Array.isArray(parsed.incomeCodes) && parsed.incomeCodes.length > 0 ? parsed.incomeCodes : ALL_INCOME_CODES
+          };
+        }
+      } catch {}
+      return { expenseCodes: ALL_CHURCH_CODES, incomeCodes: ALL_INCOME_CODES };
+    };
+    const getMasterPwD1 = async () => {
+      try {
+        const row = await env.DB.prepare(`SELECT value FROM app_settings WHERE key = 'master_code_password'`).first();
+        return row && row.value ? String(row.value) : '';
+      } catch { return ''; }
+    };
+
+    if (path === '/church/codes' && method === 'GET') {
+      const { expenseCodes } = await getMasterCodesD1();
+      return json(expenseCodes);
+    }
+    if (path === '/church/income-codes' && method === 'GET') {
+      const { incomeCodes } = await getMasterCodesD1();
+      return json(incomeCodes);
+    }
+    if (path === '/church/master/status' && method === 'GET') {
+      const pw = await getMasterPwD1();
+      return json({ success: true, passwordSet: Boolean(pw) });
+    }
+    if (path === '/church/master/verify' && method === 'POST') {
+      const b = await request.json().catch(() => ({}));
+      const pw = String(b.password || '').trim();
+      const stored = await getMasterPwD1();
+      if (!stored) {
+        if (!b.setup || pw.length < 4) return json({ success: false, error: '최초 설정 시 4자리 이상 비밀번호를 입력해주세요.' }, 400);
+        await env.DB.prepare(`INSERT INTO app_settings (key, value, updated_at) VALUES ('master_code_password', ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP`).bind(pw).run();
+      } else if (pw !== stored) {
+        return json({ success: false, error: '마스터 코드 비밀번호가 일치하지 않습니다.' }, 403);
+      }
+      const codes = await getMasterCodesD1();
+      return json({ success: true, ...codes });
+    }
+    if (path === '/church/master/codes' && method === 'POST') {
+      const b = await request.json().catch(() => ({}));
+      const pw = String(b.password || '').trim();
+      const stored = await getMasterPwD1();
+      if (!stored || pw !== stored) return json({ success: false, error: '마스터 코드 비밀번호가 일치하지 않습니다.' }, 403);
+      const cleanList = (arr) => (Array.isArray(arr) ? arr : [])
+        .map(c => ({
+          code: String(c.code || '').trim().toUpperCase(),
+          category: String(c.category || '').trim() || '기타',
+          label: String(c.label || '').trim(),
+          detail: String(c.detail || '').trim()
+        }))
+        .filter(c => c.code && c.label);
+      const expenseCodes = cleanList(b.expenseCodes);
+      const incomeCodes = cleanList(b.incomeCodes);
+      if (expenseCodes.length === 0 || incomeCodes.length === 0) return json({ success: false, error: '지출/수입 과목 코드는 각각 최소 1개 이상 필요합니다.' }, 400);
+      await env.DB.prepare(`INSERT INTO app_settings (key, value, updated_at) VALUES ('master_codes', ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP`).bind(JSON.stringify({ expenseCodes, incomeCodes })).run();
+      const newPw = String(b.newPassword || '').trim();
+      if (newPw) {
+        if (newPw.length < 4) return json({ success: false, error: '새 비밀번호는 4자리 이상이어야 합니다.' }, 400);
+        await env.DB.prepare(`INSERT INTO app_settings (key, value, updated_at) VALUES ('master_code_password', ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP`).bind(newPw).run();
+      }
+      return json({ success: true, expenseCodes, incomeCodes });
+    }
     if (path === '/church/recommend-code' && method === 'POST') {
       const body = await request.json().catch(() => ({}));
       return json(inferChurchCode(body.merchant, body.items, body.memo));
