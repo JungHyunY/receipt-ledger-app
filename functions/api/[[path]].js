@@ -661,8 +661,7 @@ export async function onRequest(context) {
       const imageUrl = candidateUrls.find(u => /\.(jpe?g|png|webp|gif|heic)/i.test(u) || /kakaocdn|talk|secureimage|dn-talk/i.test(u)) || candidateUrls[0] || '';
 
       const defaultQuick = [
-        { label: '예산 현황', action: 'message', messageText: '예산' },
-        { label: '사용법', action: 'message', messageText: '도움말' }
+        { label: '예산 현황', action: 'message', messageText: '예산' }
       ];
 
       // A. Receipt Image OCR + Save
