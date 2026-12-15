@@ -104,8 +104,13 @@ function inferChurchCode(merchant, items, memo) {
   };
 }
 
+const DEFAULT_DEPARTMENTS = [
+  { group: '교육', name: '유년', detail: '유년부 기본' }
+];
+
 module.exports = {
   ALL_CHURCH_CODES,
   ALL_INCOME_CODES,
+  DEFAULT_DEPARTMENTS,
   inferChurchCode
 };

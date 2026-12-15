@@ -89,6 +89,10 @@ export const DEFAULT_2026_BUDGET = {
   S01: 0, Z01: 100000
 };
 
+export const DEFAULT_DEPARTMENTS = [
+  { group: '교육', name: '유년', detail: '유년부 기본' }
+];
+
 export function inferChurchCode(merchant, items, memo) {
   const combined = `${merchant || ''} ${items || ''} ${memo || ''}`;
   for (const rule of INFERENCE_RULES) {

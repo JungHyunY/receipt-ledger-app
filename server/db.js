@@ -1004,23 +1004,24 @@ function saveApprovalPins(patch = {}) {
   };
 }
 
-function getMasterCodes(defaultExpense = [], defaultIncome = []) {
+function getMasterCodes(defaultExpense = [], defaultIncome = [], defaultDepts = [{ group: '교육', name: '유년', detail: '유년부 기본' }]) {
   try {
     const row = db.prepare(`SELECT value FROM app_settings WHERE key = 'master_codes'`).get();
     if (row && row.value) {
       const parsed = JSON.parse(row.value);
       return {
         expenseCodes: Array.isArray(parsed.expenseCodes) && parsed.expenseCodes.length > 0 ? parsed.expenseCodes : defaultExpense,
-        incomeCodes: Array.isArray(parsed.incomeCodes) && parsed.incomeCodes.length > 0 ? parsed.incomeCodes : defaultIncome
+        incomeCodes: Array.isArray(parsed.incomeCodes) && parsed.incomeCodes.length > 0 ? parsed.incomeCodes : defaultIncome,
+        departments: Array.isArray(parsed.departments) && parsed.departments.length > 0 ? parsed.departments : defaultDepts
       };
     }
   } catch {}
-  return { expenseCodes: defaultExpense, incomeCodes: defaultIncome };
+  return { expenseCodes: defaultExpense, incomeCodes: defaultIncome, departments: defaultDepts };
 }
 
-function saveMasterCodes(expenseCodes, incomeCodes) {
+function saveMasterCodes(expenseCodes, incomeCodes, departments = [{ group: '교육', name: '유년', detail: '유년부 기본' }]) {
   const now = new Date().toISOString();
-  const payload = { expenseCodes, incomeCodes };
+  const payload = { expenseCodes, incomeCodes, departments };
   db.prepare(`
     INSERT INTO app_settings (key, value, updated_at) VALUES ('master_codes', ?, ?)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at

@@ -10,7 +10,7 @@
  * - GAS_SECRET      : Shared secret matching GAS Script Property GAS_SECRET
  */
 
-import { ALL_CHURCH_CODES, ALL_INCOME_CODES, DEFAULT_2026_BUDGET, inferChurchCode } from './_shared/church_rules.js';
+import { ALL_CHURCH_CODES, ALL_INCOME_CODES, DEFAULT_2026_BUDGET, DEFAULT_DEPARTMENTS, inferChurchCode } from './_shared/church_rules.js';
 
 const DEFAULT_SYSTEM_PROMPT = `You are an expert receipt OCR parsing assistant.
 Analyze the provided receipt/invoice image and extract information strictly in JSON format without markdown code fences.
@@ -719,11 +719,12 @@ export async function onRequest(context) {
           const parsed = JSON.parse(row.value);
           return {
             expenseCodes: Array.isArray(parsed.expenseCodes) && parsed.expenseCodes.length > 0 ? parsed.expenseCodes : ALL_CHURCH_CODES,
-            incomeCodes: Array.isArray(parsed.incomeCodes) && parsed.incomeCodes.length > 0 ? parsed.incomeCodes : ALL_INCOME_CODES
+            incomeCodes: Array.isArray(parsed.incomeCodes) && parsed.incomeCodes.length > 0 ? parsed.incomeCodes : ALL_INCOME_CODES,
+            departments: Array.isArray(parsed.departments) && parsed.departments.length > 0 ? parsed.departments : DEFAULT_DEPARTMENTS
           };
         }
       } catch {}
-      return { expenseCodes: ALL_CHURCH_CODES, incomeCodes: ALL_INCOME_CODES };
+      return { expenseCodes: ALL_CHURCH_CODES, incomeCodes: ALL_INCOME_CODES, departments: DEFAULT_DEPARTMENTS };
     };
     const getMasterPwD1 = async () => {
       try {
@@ -739,6 +740,10 @@ export async function onRequest(context) {
     if (path === '/church/income-codes' && method === 'GET') {
       const { incomeCodes } = await getMasterCodesD1();
       return json(incomeCodes);
+    }
+    if (path === '/church/departments' && method === 'GET') {
+      const { departments } = await getMasterCodesD1();
+      return json(departments);
     }
     if (path === '/church/master/status' && method === 'GET') {
       const pw = await getMasterPwD1();
@@ -770,16 +775,25 @@ export async function onRequest(context) {
           detail: String(c.detail || '').trim()
         }))
         .filter(c => c.code && c.label);
+      const cleanDepts = (arr) => (Array.isArray(arr) ? arr : [])
+        .map(d => ({
+          group: String(d.group || '').trim(),
+          name: String(d.name || '').trim().replace(/부$/, ''),
+          detail: String(d.detail || '').trim()
+        }))
+        .filter(d => d.group && d.name);
       const expenseCodes = cleanList(b.expenseCodes);
       const incomeCodes = cleanList(b.incomeCodes);
-      if (expenseCodes.length === 0 || incomeCodes.length === 0) return json({ success: false, error: '지출/수입 과목 코드는 각각 최소 1개 이상 필요합니다.' }, 400);
-      await env.DB.prepare(`INSERT INTO app_settings (key, value, updated_at) VALUES ('master_codes', ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP`).bind(JSON.stringify({ expenseCodes, incomeCodes })).run();
+      const existingMaster = await getMasterCodesD1();
+      const departments = Array.isArray(b.departments) ? cleanDepts(b.departments) : existingMaster.departments;
+      if (expenseCodes.length === 0 || incomeCodes.length === 0 || departments.length === 0) return json({ success: false, error: '지출·수입 코드 및 사역원/부서는 각각 최소 1개 이상 필요합니다.' }, 400);
+      await env.DB.prepare(`INSERT INTO app_settings (key, value, updated_at) VALUES ('master_codes', ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP`).bind(JSON.stringify({ expenseCodes, incomeCodes, departments })).run();
       const newPw = String(b.newPassword || '').trim();
       if (newPw) {
         if (newPw.length < 4) return json({ success: false, error: '새 비밀번호는 4자리 이상이어야 합니다.' }, 400);
         await env.DB.prepare(`INSERT INTO app_settings (key, value, updated_at) VALUES ('master_code_password', ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP`).bind(newPw).run();
       }
-      return json({ success: true, expenseCodes, incomeCodes });
+      return json({ success: true, expenseCodes, incomeCodes, departments });
     }
     if (path === '/church/recommend-code' && method === 'POST') {
       const body = await request.json().catch(() => ({}));

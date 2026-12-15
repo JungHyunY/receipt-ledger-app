@@ -7,7 +7,7 @@ const axios = require('axios');
 const ExcelJS = require('exceljs');
 const { PDFDocument, rgb } = require('pdf-lib');
 const { generateChurchLedgerExcel, generateChurchAuditPptx, generateClaimExcel } = require('./church_exporter');
-const { ALL_CHURCH_CODES, ALL_INCOME_CODES, inferChurchCode } = require('./church_rules');
+const { ALL_CHURCH_CODES, ALL_INCOME_CODES, DEFAULT_DEPARTMENTS, inferChurchCode } = require('./church_rules');
 const {
   getAllReceipts,
   getReceiptById,
@@ -336,13 +336,18 @@ app.get('/api/years', (req, res) => {
 });
 
 app.get('/api/church/codes', (req, res) => {
-  const { expenseCodes } = getMasterCodes(ALL_CHURCH_CODES, ALL_INCOME_CODES);
+  const { expenseCodes } = getMasterCodes(ALL_CHURCH_CODES, ALL_INCOME_CODES, DEFAULT_DEPARTMENTS);
   res.json(expenseCodes);
 });
 
 app.get('/api/church/income-codes', (req, res) => {
-  const { incomeCodes } = getMasterCodes(ALL_CHURCH_CODES, ALL_INCOME_CODES);
+  const { incomeCodes } = getMasterCodes(ALL_CHURCH_CODES, ALL_INCOME_CODES, DEFAULT_DEPARTMENTS);
   res.json(incomeCodes);
+});
+
+app.get('/api/church/departments', (req, res) => {
+  const { departments } = getMasterCodes(ALL_CHURCH_CODES, ALL_INCOME_CODES, DEFAULT_DEPARTMENTS);
+  res.json(departments);
 });
 
 app.get('/api/church/master/status', (req, res) => {
@@ -360,7 +365,7 @@ app.post('/api/church/master/verify', (req, res) => {
   } else if (pw !== stored) {
     return res.status(403).json({ success: false, error: '마스터 코드 비밀번호가 일치하지 않습니다.' });
   }
-  const codes = getMasterCodes(ALL_CHURCH_CODES, ALL_INCOME_CODES);
+  const codes = getMasterCodes(ALL_CHURCH_CODES, ALL_INCOME_CODES, DEFAULT_DEPARTMENTS);
   res.json({ success: true, ...codes });
 });
 
@@ -378,13 +383,22 @@ app.post('/api/church/master/codes', (req, res) => {
       detail: String(c.detail || '').trim()
     }))
     .filter(c => c.code && c.label);
+  const cleanDepts = (arr) => (Array.isArray(arr) ? arr : [])
+    .map(d => ({
+      group: String(d.group || '').trim(),
+      name: String(d.name || '').trim().replace(/부$/, ''),
+      detail: String(d.detail || '').trim()
+    }))
+    .filter(d => d.group && d.name);
 
   const expenseCodes = cleanList(req.body?.expenseCodes);
   const incomeCodes = cleanList(req.body?.incomeCodes);
-  if (expenseCodes.length === 0 || incomeCodes.length === 0) {
-    return res.status(400).json({ success: false, error: '지출/수입 과목 코드는 각각 최소 1개 이상 필요합니다.' });
+  const existing = getMasterCodes(ALL_CHURCH_CODES, ALL_INCOME_CODES, DEFAULT_DEPARTMENTS);
+  const departments = Array.isArray(req.body?.departments) ? cleanDepts(req.body.departments) : existing.departments;
+  if (expenseCodes.length === 0 || incomeCodes.length === 0 || departments.length === 0) {
+    return res.status(400).json({ success: false, error: '지출·수입 코드 및 사역원/부서는 각각 최소 1개 이상 필요합니다.' });
   }
-  const saved = saveMasterCodes(expenseCodes, incomeCodes);
+  const saved = saveMasterCodes(expenseCodes, incomeCodes, departments);
   const newPw = String(req.body?.newPassword || '').trim();
   if (newPw) {
     if (newPw.length < 4) return res.status(400).json({ success: false, error: '새 비밀번호는 4자리 이상이어야 합니다.' });

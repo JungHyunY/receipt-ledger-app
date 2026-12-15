@@ -1066,11 +1066,10 @@
                 <input id="claimReceiptDateInput" type="date" onchange="window.ClaimsUI.syncHeaderField('receiptDate', this.value)" class="w-full bg-white border border-yds-borderStrong rounded px-2 py-1.5 font-mono">
               </div>
               <div>
-                <label class="block text-[11px] font-mono text-yds-ink-500 mb-1">사역원 / 부서 <span class="text-[10px] text-yds-pineTeal-700">(고정)</span></label>
-                <div class="flex gap-1">
-                  <input id="claimDeptGroupInput" type="text" value="교육" readonly tabindex="-1" class="w-1/2 bg-yds-canvas border border-yds-border rounded px-2 py-1.5 text-center text-yds-ink-600 cursor-not-allowed">
-                  <input id="claimDeptNameInput" type="text" value="유년부" readonly tabindex="-1" class="w-1/2 bg-yds-canvas border border-yds-border rounded px-2 py-1.5 text-center text-yds-ink-600 font-semibold cursor-not-allowed">
-                </div>
+                <label class="block text-[11px] font-mono text-yds-ink-500 mb-1">사역원 / 부서</label>
+                <select id="claimDeptSelect" onchange="window.ClaimsUI.selectDepartment(this.value)" class="w-full bg-white border border-yds-borderStrong rounded px-2 py-1.5 text-xs font-medium">
+                  <option value="교육|유년">교육사역원 · 유년부</option>
+                </select>
               </div>
               <div>
                 <label class="block text-[11px] font-mono text-yds-ink-500 mb-1">지출원</label>
@@ -1251,13 +1250,14 @@
             <div class="flex items-center gap-1.5">
               <button id="masterTab_expense" onclick="window.MasterCodeUI.switchTab('expense')" class="px-3 py-1.5 text-xs font-mono font-bold rounded-lg bg-yds-pineTeal-600 text-white">지출 과목 코드</button>
               <button id="masterTab_income" onclick="window.MasterCodeUI.switchTab('income')" class="px-3 py-1.5 text-xs font-mono rounded-lg bg-white hover:bg-yds-ivory text-yds-ink-700 border border-yds-border">수입·찬조 코드</button>
+              <button id="masterTab_dept" onclick="window.MasterCodeUI.switchTab('dept')" class="px-3 py-1.5 text-xs font-mono rounded-lg bg-white hover:bg-yds-ivory text-yds-ink-700 border border-yds-border">사역원·부서</button>
             </div>
             <button onclick="window.MasterCodeUI.addRow()" class="px-3 py-1.5 text-xs font-mono font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white">+ 새 코드 추가</button>
           </div>
 
           <div class="overflow-x-auto max-h-[48dvh] overflow-y-auto border border-yds-border rounded-lg">
             <table class="w-full text-left text-xs border-collapse">
-              <thead class="sticky top-0 bg-yds-canvas border-b border-yds-border text-yds-ink-500 font-mono">
+              <thead id="masterCodesTableHead" class="sticky top-0 bg-yds-canvas border-b border-yds-border text-yds-ink-500 font-mono">
                 <tr>
                   <th class="py-2 px-1.5 w-20">코드</th>
                   <th class="py-2 px-1.5 w-32">분류</th>

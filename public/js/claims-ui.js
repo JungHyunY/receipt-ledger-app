@@ -7,6 +7,7 @@
   let statusFilter = 'ALL';
   let printSize = 'half'; // 'half' (A4 1/2 = A5) | 'quarter' (A4 1/4 = A6) | 'a4'
   let approvalPinStatus = { accountantSet: false, directorSet: false, ministerSet: false };
+  let departmentsCache = [{ group: '교육', name: '유년', detail: '유년부 기본' }];
   let sigPadState = { role: '', drawing: false, hasStrokes: false, initialized: false };
 
   function isPastYearLocal(val) {
@@ -115,6 +116,39 @@
     }
   }
 
+  async function loadDepartments() {
+    try {
+      const res = await fetch('/api/church/departments');
+      const data = await res.json();
+      if (Array.isArray(data) && data.length > 0) {
+        departmentsCache = data;
+      }
+    } catch {}
+    const sel = document.getElementById('claimDeptSelect');
+    if (sel) {
+      sel.innerHTML = departmentsCache.map(d => {
+        const val = `${d.group}|${d.name}`;
+        return `<option value="${val}">${d.group}사역원 · ${d.name}부</option>`;
+      }).join('');
+      if (activeClaim) {
+        const curVal = `${activeClaim.departmentGroup || '교육'}|${activeClaim.departmentName || '유년'}`;
+        if (!Array.from(sel.options).some(o => o.value === curVal)) {
+          sel.insertAdjacentHTML('beforeend', `<option value="${curVal}">${activeClaim.departmentGroup || '교육'}사역원 · ${activeClaim.departmentName || '유년'}부</option>`);
+        }
+        sel.value = curVal;
+      }
+    }
+  }
+
+  function selectDepartment(val) {
+    if (!activeClaim || !val) return;
+    const [g, n] = String(val).split('|');
+    activeClaim.departmentGroup = g || '교육';
+    activeClaim.departmentName = n || '유년';
+    activeClaim.departmentType = '부';
+    renderA4PrintSheet();
+  }
+
   async function loadClaims() {
     const yearEl = document.getElementById('claimYearSelect');
     const year = yearEl ? yearEl.value : String(CURRENT_YEAR);
@@ -122,7 +156,7 @@
     const newBtn = document.getElementById('btnNewClaim');
     if (newBtn) newBtn.disabled = readOnly;
 
-    await loadBudgetForYear(year);
+    await Promise.all([loadBudgetForYear(year), loadDepartments()]);
     try {
       const pinRes = await fetch('/api/claims/pins');
       const pinJson = await pinRes.json();
@@ -280,11 +314,18 @@
     };
     setVal('claimDateInput', activeClaim.claimDate);
     setVal('claimReceiptDateInput', activeClaim.receiptDate);
-    activeClaim.departmentGroup = '교육';
-    activeClaim.departmentName = '유년';
+    activeClaim.departmentGroup = activeClaim.departmentGroup || '교육';
+    activeClaim.departmentName = activeClaim.departmentName || '유년';
     activeClaim.departmentType = '부';
-    setVal('claimDeptGroupInput', '교육');
-    setVal('claimDeptNameInput', '유년부');
+    const deptSel = document.getElementById('claimDeptSelect');
+    if (deptSel) {
+      const curVal = `${activeClaim.departmentGroup}|${activeClaim.departmentName}`;
+      if (!Array.from(deptSel.options).some(o => o.value === curVal)) {
+        deptSel.insertAdjacentHTML('beforeend', `<option value="${curVal}">${activeClaim.departmentGroup}사역원 · ${activeClaim.departmentName}부</option>`);
+      }
+      deptSel.value = curVal;
+      deptSel.disabled = readOnly;
+    }
     setVal('claimOfficerInput', activeClaim.disbursementOfficer || '');
     setVal('claimBankNameInput', activeClaim.bankName || '');
     setVal('claimBankAccountInput', activeClaim.bankAccount || '');
@@ -799,9 +840,9 @@
             </tbody>
           </table>
 
-          <!-- 청구부서 (유년부 고정) -->
+          <!-- 청구부서 (선택된 사역원·부서 동적 반영, '부' 고정) -->
           <div class="border-b border-slate-900 ${cfg.padCell} font-bold text-center">
-            청구부서 : ( <span class="px-2">교육</span> )사역원 ( <span class="px-2">유년</span> )부
+            청구부서 : ( <span class="px-2">${activeClaim.departmentGroup || '교육'}</span> )사역원 ( <span class="px-2">${activeClaim.departmentName || '유년'}</span> )부
           </div>
 
           <!-- 일금 & 입금계좌 -->
@@ -1093,6 +1134,8 @@
 
   window.ClaimsUI = {
     loadClaims,
+    loadDepartments,
+    selectDepartment,
     setStatusFilter,
     selectClaim,
     newClaim,
