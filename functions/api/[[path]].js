@@ -749,7 +749,7 @@ export async function onRequest(context) {
         ).run();
 
         return kakaoReply(
-          `📩 유년부 회계 대기함에 접수되었습니다!\n• 날짜: ${recDate}\n• 가맹점: ${parsed.merchant || '미인식'}\n• 금액: ${amount.toLocaleString()}원\n• 예상과목: [${inferred.code}] ${inferred.label}${ocrError ? '\n⚠️ OCR 일부 보완 필요' : ''}\n\n👉 회계 확인 후 [OK] 시 장부에 반영됩니다: ${url.origin}`,
+          `📩 유년부 회계 대기함에 접수되었습니다!\n• 날짜: ${recDate}\n• 가맹점: ${parsed.merchant || '미인식'}\n• 금액: ${amount.toLocaleString()}원\n• 예상과목: [${inferred.code}] ${inferred.label}${ocrError ? '\n⚠️ OCR 일부 보완 필요' : ''}\n\n👉 회계 담당자 확인 후 [OK] 시 장부에 반영됩니다.`,
           defaultQuick
         );
       }
@@ -759,7 +759,7 @@ export async function onRequest(context) {
         const curY = new Date().getFullYear();
         const summary = await getBudgetSummaryD1(env, curY);
         return kakaoReply(
-          `📊 ${curY}년 유년부 예산 현황\n• 총 예산: ${summary.totalBudget.toLocaleString()}원\n• 실지출: ${summary.totalSpent.toLocaleString()}원 (${summary.overallBurnRate}%)\n• 청구대기: ${(summary.totalPendingClaims || 0).toLocaleString()}원\n• 잔여예산: ${summary.totalRemaining.toLocaleString()}원\n\n상세보기: ${url.origin}`,
+          `📊 ${curY}년 유년부 예산 현황\n• 총 예산: ${summary.totalBudget.toLocaleString()}원\n• 실지출: ${summary.totalSpent.toLocaleString()}원 (${summary.overallBurnRate}%)\n• 청구대기: ${(summary.totalPendingClaims || 0).toLocaleString()}원\n• 잔여예산: ${summary.totalRemaining.toLocaleString()}원`,
           defaultQuick
         );
       }
@@ -797,7 +797,7 @@ export async function onRequest(context) {
 
       // D. Help / Default
       return kakaoReply(
-        `📌 유년부 회계 카톡 연동 안내\n1. 영수증 사진 전송 → 회계 대기함 접수\n2. "간식 파리바게뜨 25000" 입력 → 회계 대기함 접수\n3. "예산" 입력 → 올해 예산·잔액 실시간 조회\n\n웹 장부(회계 OK 처리): ${url.origin}`,
+        `📌 유년부 회계 카톡 연동 안내\n1. 영수증 사진 전송 → 회계 대기함 접수\n2. "간식 파리바게뜨 25000" 입력 → 회계 대기함 접수\n3. "예산" 입력 → 올해 예산·잔액 실시간 조회`,
         defaultQuick
       );
     } catch (err) {
