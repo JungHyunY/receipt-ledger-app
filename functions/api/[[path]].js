@@ -626,17 +626,38 @@ export async function onRequest(context) {
     }
   }
 
-  // 3. Cached WebP Image Proxy (Google Drive via GAS + Cloudflare Edge Cache)
+  // 3. Cached WebP Image Proxy (D1 fallback + Google Drive via GAS + Cloudflare Edge Cache)
   const imgMatch = path.match(/^\/images\/([A-Za-z0-9_-]+)$/);
   if (imgMatch && method === 'GET') {
     const fileId = imgMatch[1];
-    if (!env.GAS_BRIDGE_URL) {
-      return json({ error: 'GAS_BRIDGE_URL not configured' }, 500);
-    }
     const cache = caches.default;
     const cacheKey = new Request(`https://ledger-webp-cache.internal/images/${fileId}`, { method: 'GET' });
     const cached = await cache.match(cacheKey);
     if (cached) return cached;
+
+    if (fileId.startsWith('d1_')) {
+      try {
+        const row = await env.DB.prepare(`SELECT mime_type, data_base64 FROM receipt_images WHERE id = ?`).bind(fileId).first();
+        if (!row || !row.data_base64) return json({ error: 'Image not found' }, 404);
+        const bytes = base64ToUint8Array(row.data_base64);
+        const response = new Response(bytes, {
+          status: 200,
+          headers: {
+            'Content-Type': row.mime_type || 'image/webp',
+            'Cache-Control': 'public, max-age=31536000, immutable',
+            'Access-Control-Allow-Origin': '*'
+          }
+        });
+        context.waitUntil(cache.put(cacheKey, response.clone()));
+        return response;
+      } catch (e) {
+        return json({ error: 'Image fetch failed' }, 404);
+      }
+    }
+
+    if (!env.GAS_BRIDGE_URL) {
+      return json({ error: 'GAS_BRIDGE_URL not configured' }, 500);
+    }
 
     const gasUrl = new URL(env.GAS_BRIDGE_URL);
     gasUrl.searchParams.set('action', 'get');
@@ -891,19 +912,40 @@ export async function onRequest(context) {
 
       let filePath = '';
       let savedFileName = fileName;
-      try {
-        const uploaded = await uploadToGoogleDrive(env, {
-          base64,
-          mimeType,
-          fileName: `${recDate}_${Date.now()}_${fileName.replace(/\.[^.]+$/, '')}.webp`,
-          year
-        });
-        if (uploaded && uploaded.fileId) {
-          filePath = `/api/images/${uploaded.fileId}`;
-          savedFileName = uploaded.fileName || savedFileName;
+      if (env.GAS_BRIDGE_URL) {
+        try {
+          const uploaded = await uploadToGoogleDrive(env, {
+            base64,
+            mimeType,
+            fileName: `${recDate}_${Date.now()}_${fileName.replace(/\.[^.]+$/, '')}.webp`,
+            year
+          });
+          if (uploaded && uploaded.fileId) {
+            filePath = `/api/images/${uploaded.fileId}`;
+            savedFileName = uploaded.fileName || savedFileName;
+          }
+        } catch (driveErr) {
+          ocrError = ocrError ? `${ocrError} / Drive: ${driveErr.message}` : `Drive: ${driveErr.message}`;
         }
-      } catch (driveErr) {
-        ocrError = ocrError ? `${ocrError} / Drive: ${driveErr.message}` : `Drive: ${driveErr.message}`;
+      }
+      if (!filePath && base64) {
+        try {
+          await env.DB.prepare(`
+            CREATE TABLE IF NOT EXISTS receipt_images (
+              id TEXT PRIMARY KEY,
+              mime_type TEXT DEFAULT 'image/webp',
+              data_base64 TEXT NOT NULL,
+              created_at TEXT
+            )
+          `).run();
+          const imgId = `d1_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+          await env.DB.prepare(
+            `INSERT INTO receipt_images (id, mime_type, data_base64, created_at) VALUES (?, ?, ?, ?)`
+          ).bind(imgId, mimeType || 'image/webp', base64, new Date().toISOString()).run();
+          filePath = `/api/images/${imgId}`;
+        } catch (d1ImgErr) {
+          ocrError = ocrError ? `${ocrError} / ImgDB: ${d1ImgErr.message}` : `ImgDB: ${d1ImgErr.message}`;
+        }
       }
 
       const inferred = inferChurchCode(parsed.merchant, parsed.items, parsed.memo);
