@@ -193,6 +193,11 @@
       <i data-lucide="file-check-2" class="w-4 h-4 text-emerald-600 shrink-0"></i>
       <span>청구서·전자결재</span>
     </button>
+    <button onclick="openKakaoPendingPanel()" id="navTabKakao" class="shrink-0 whitespace-nowrap px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 sm:gap-2 font-mono bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 transition-colors">
+      <i data-lucide="message-square-dot" class="w-4 h-4 text-amber-600 shrink-0"></i>
+      <span>카톡 접수함</span>
+      <span id="kakaoPendingNavBadge" class="px-1.5 py-0.5 text-[10px] rounded-full bg-white border border-amber-300 text-amber-800 font-bold">0</span>
+    </button>
   </nav>
 
   <!-- Main Container -->
@@ -294,7 +299,7 @@
             </button>
             <button onclick="sortByDate()" class="px-3 py-1.5 text-xs rounded-lg bg-white hover:bg-yds-ivory text-yds-ink-800 border border-yds-borderStrong flex items-center gap-1.5 font-mono shadow-xs">
               <i data-lucide="arrow-down-up" class="w-3.5 h-3.5 text-yds-ink-500"></i>
-              <span>날짜순 정렬</span>
+              <span id="sortDateLabel">날짜순 정렬</span>
             </button>
             <div class="h-4 w-px bg-yds-borderStrong mx-0.5"></div>
             <button onclick="exportChurchExcel()" class="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-700 flex items-center gap-1.5 font-mono shadow-xs" title="2026년 유년부 월별 회계장부 양식으로 자동 수입/지출 코드 매핑 및 찬조물품대장 동시 출력">
@@ -1628,7 +1633,17 @@
     }
 
     let kakaoPendingItems = [];
-    async function loadKakaoPending() {
+    let kakaoPanelForcedOpen = false;
+    function openKakaoPendingPanel() {
+      kakaoPanelForcedOpen = true;
+      switchView('expenses');
+      loadKakaoPending(true);
+      const box = document.getElementById('kakaoPendingBox');
+      if (box) box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    async function loadKakaoPending(forceShow = false) {
+      if (forceShow) kakaoPanelForcedOpen = true;
       try {
         const res = await fetch('/api/kakao/pending');
         const json = await res.json();
@@ -1636,17 +1651,30 @@
       } catch {
         kakaoPendingItems = [];
       }
+      const navBadge = document.getElementById('kakaoPendingNavBadge');
+      if (navBadge) {
+        navBadge.innerText = kakaoPendingItems.length;
+        navBadge.className = kakaoPendingItems.length > 0
+          ? 'px-1.5 py-0.5 text-[10px] rounded-full bg-amber-500 text-white font-bold'
+          : 'px-1.5 py-0.5 text-[10px] rounded-full bg-white border border-amber-300 text-amber-800 font-bold';
+      }
       const box = document.getElementById('kakaoPendingBox');
       const countEl = document.getElementById('kakaoPendingCount');
       const listEl = document.getElementById('kakaoPendingList');
       if (!box || !listEl) return;
+      if (countEl) countEl.innerText = kakaoPendingItems.length;
+
       if (kakaoPendingItems.length === 0) {
-        box.classList.add('hidden');
-        listEl.innerHTML = '';
+        if (kakaoPanelForcedOpen) {
+          box.classList.remove('hidden');
+          listEl.innerHTML = `<div class="bg-white border border-amber-200 rounded-lg p-4 text-xs text-yds-ink-500 font-mono flex items-center justify-between gap-2"><span>현재 카톡으로 접수 대기 중인 영수증이 없습니다.</span><button onclick="kakaoPanelForcedOpen=false;document.getElementById('kakaoPendingBox').classList.add('hidden')" class="px-2.5 py-1 rounded bg-yds-ivory text-yds-ink-700 border border-yds-border">닫기</button></div>`;
+        } else {
+          box.classList.add('hidden');
+          listEl.innerHTML = '';
+        }
         return;
       }
       box.classList.remove('hidden');
-      if (countEl) countEl.innerText = kakaoPendingItems.length;
 
       const codeOpts = (sel) => (churchCodes || []).map(c => `<option value="${c.code}" ${c.code === sel ? 'selected' : ''}>[${c.code}] ${c.label}</option>`).join('');
       listEl.innerHTML = kakaoPendingItems.map(p => `
@@ -2165,8 +2193,15 @@
       renderTable();
     }
 
+    let dateSortAsc = null;
     function sortByDate() {
-      records.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+      dateSortAsc = dateSortAsc === null ? true : !dateSortAsc;
+      records.sort((a, b) => {
+        const cmp = (a.date || '').localeCompare(b.date || '');
+        return dateSortAsc ? cmp : -cmp;
+      });
+      const lbl = document.getElementById('sortDateLabel');
+      if (lbl) lbl.innerText = dateSortAsc ? '날짜순 (오름차순 ↑)' : '날짜순 (내림차순 ↓)';
       renderMonthTabs();
       renderTable();
     }
