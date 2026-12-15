@@ -632,6 +632,34 @@
     await loadClaims();
   }
 
+  async function syncClaimToLedger(mode = 'income') {
+    if (!activeClaim || !activeClaim.id) return;
+    if (isPastYearLocal(activeClaim.fiscalYear)) return alert('지난 연도 청구서는 반영할 수 없습니다.');
+    if (activeClaim.status !== 'APPROVED') return alert('최종 승인 완료된 청구서만 장부에 반영할 수 있습니다.');
+    if (activeClaim.ledgerSyncedAt) return alert('이미 장부에 반영된 청구서입니다.');
+
+    const msg = mode === 'both'
+      ? `이 청구서 금액(${Number(activeClaim.totalAmount || 0).toLocaleString()}원)을 '수입·찬조(A01 청구액)'에 등록하고, 청구 항목 ${activeClaim.items.length}건을 '지출·영수증'에도 일괄 생성할까요?`
+      : `이 청구서 금액(${Number(activeClaim.totalAmount || 0).toLocaleString()}원)을 '수입·찬조(A01 청구액)'에 자동 등록할까요?`;
+    if (!confirm(msg)) return;
+
+    const res = await fetch(`/api/claims/${activeClaim.id}/sync-ledger`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode })
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) return alert(json.error || '장부 반영 실패');
+    activeClaim = json.data;
+
+    if (typeof window.loadReceiptsFromDB === 'function') await window.loadReceiptsFromDB();
+    if (typeof window.loadIncomeData === 'function') await window.loadIncomeData();
+    await loadClaims();
+    alert(mode === 'both'
+      ? `장부 반영 완료: 수입 1건 및 지출 정산 ${json.createdExpenseCount || 0}건이 등록되었습니다.`
+      : '장부 반영 완료: 수입·찬조(A01 청구액)에 등록되었습니다.');
+  }
+
   function renderApprovalPanel(readOnly) {
     const panel = document.getElementById('claimApprovalPanel');
     if (!panel || !activeClaim) return;
@@ -650,7 +678,15 @@
     const submitBtn = (!readOnly && (activeClaim.status === 'DRAFT' || activeClaim.status === 'REJECTED'))
       ? `<button onclick="window.ClaimsUI.approveStep('submit')" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-yds-pineTeal-600 hover:bg-yds-pineTeal-700 text-white font-mono">결재 상신하기</button>`
       : '';
-    const submitBar = `<div class="mb-3 flex flex-wrap items-center justify-end gap-2">${refreshBtn}${submitBtn}</div>`;
+    const syncBar = activeClaim.status === 'APPROVED'
+      ? (activeClaim.ledgerSyncedAt
+          ? `<span class="px-2.5 py-1 text-xs font-mono font-bold rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-300">장부 반영 완료 (${String(activeClaim.ledgerSyncedAt).slice(0, 10)})</span>`
+          : (!readOnly ? `
+              <button onclick="window.ClaimsUI.syncClaimToLedger('income')" class="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-mono">장부 반영 (수입 A01)</button>
+              <button onclick="window.ClaimsUI.syncClaimToLedger('both')" class="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-mono">장부 반영 (수입+지출 정산)</button>
+            ` : ''))
+      : '';
+    const submitBar = `<div class="mb-3 flex flex-wrap items-center justify-end gap-2">${syncBar}${refreshBtn}${submitBtn}</div>`;
 
     panel.innerHTML = rejectBanner + submitBar + `<div class="grid grid-cols-1 sm:grid-cols-3 gap-3">` + steps.map(s => {
       const done = Boolean(s.at);
@@ -907,16 +943,20 @@
     return window.ExcelJS;
   }
 
-  async function exportClaimExcel() {
-    if (!activeClaim || !activeClaim.id) return alert('먼저 청구서를 저장해주세요.');
-    if (!window.__SERVERLESS_MODE__) {
-      window.location.href = `/api/claims/${encodeURIComponent(activeClaim.id)}/export-excel`;
-      return;
-    }
-    try {
-      const ExcelJS = await loadExcelJSBrowser();
-      const claim = activeClaim;
-      const wb = new ExcelJS.Workbook();
+  async function loadJSZipBrowser() {
+    if (window.JSZip) return window.JSZip;
+    await new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
+      s.onload = resolve;
+      s.onerror = reject;
+      document.head.appendChild(s);
+    });
+    return window.JSZip;
+  }
+
+  async function buildClaimWorkbook(ExcelJS, claim) {
+    const wb = new ExcelJS.Workbook();
       const ws = wb.addWorksheet('청구서', {
         pageSetup: { paperSize: printSize === 'a4' ? 9 : 11, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 1 }
       });
@@ -1025,12 +1065,25 @@
       ws.mergeCells(`A${noteRow}:F${noteRow}`);
       ws.getCell(`A${noteRow}`).value = '* 결재란에 성명을 써주시면 감사하겠습니다';
       ws.getCell(`A${noteRow}`).font = { name: '맑은 고딕', size: 10, bold: true };
+    return wb;
+  }
+
+  async function exportClaimExcel() {
+    if (!activeClaim || !activeClaim.id) return alert('먼저 청구서를 저장해주세요.');
+    if (!window.__SERVERLESS_MODE__) {
+      window.location.href = `/api/claims/${encodeURIComponent(activeClaim.id)}/export-excel`;
+      return;
+    }
+    try {
+      const ExcelJS = await loadExcelJSBrowser();
+      const wb = await buildClaimWorkbook(ExcelJS, activeClaim);
+      const yr = activeClaim.fiscalYear || CURRENT_YEAR;
       const buf = await wb.xlsx.writeBuffer();
       const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `청구서_${yr}_${claim.claimDate || 'draft'}_${claim.id.slice(-4)}.xlsx`;
+      a.download = `청구서_${yr}_${activeClaim.claimDate || 'draft'}_${activeClaim.id.slice(-4)}.xlsx`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -1039,6 +1092,63 @@
       alert('엑셀 생성 실패: ' + e.message);
     }
   }
+
+  window.downloadAuditPackage = async function downloadAuditPackage() {
+    const yearEl = document.getElementById('expenseYearSelect');
+    const selectedYear = yearEl && yearEl.value !== 'ALL' ? yearEl.value : String(CURRENT_YEAR);
+    try {
+      const [JSZip, ExcelJS, budgetRes, claimsRes, backupRes] = await Promise.all([
+        loadJSZipBrowser(),
+        loadExcelJSBrowser(),
+        fetch(`/api/budget/${selectedYear}`).then(r => r.json()),
+        fetch(`/api/claims?year=${selectedYear}`).then(r => r.json()),
+        fetch('/api/backup').then(r => r.json())
+      ]);
+
+      const zip = new JSZip();
+
+      // 1. 예산 결산표 CSV (UTF-8 BOM)
+      const bItems = Array.isArray(budgetRes.items) ? budgetRes.items : [];
+      const csvLines = ['코드,분류,과목명,예산액,실지출액,청구대기액,잔여예산,집행률(%)'];
+      bItems.forEach(it => {
+        csvLines.push([
+          it.code,
+          `"${String(it.category || '').replace(/"/g, '""')}"`,
+          `"${String(it.codeLabel || '').replace(/"/g, '""')}"`,
+          it.budgetAmount || 0,
+          it.actualSpent || 0,
+          it.pendingClaimAmount || 0,
+          it.remaining || 0,
+          it.burnRate || 0
+        ].join(','));
+      });
+      zip.file(`01_예산결산표_${selectedYear}.csv`, '\uFEFF' + csvLines.join('\r\n'));
+
+      // 2. 승인 완료된 청구서 일괄 (.xlsx)
+      const approvedClaims = (Array.isArray(claimsRes.data) ? claimsRes.data : []).filter(c => c.status === 'APPROVED');
+      for (let i = 0; i < approvedClaims.length; i++) {
+        const c = approvedClaims[i];
+        const wb = await buildClaimWorkbook(ExcelJS, c);
+        const buf = await wb.xlsx.writeBuffer();
+        zip.file(`02_승인청구서/${String(i + 1).padStart(2, '0')}_청구서_${c.claimDate}_${c.id.slice(-4)}.xlsx`, buf);
+      }
+
+      // 3. 전체 데이터 백업 JSON
+      zip.file(`03_전체데이터백업_${selectedYear}.json`, JSON.stringify(backupRes, null, 2));
+
+      const zipBlob = await zip.generateAsync({ type: 'blob' });
+      const url = URL.createObjectURL(zipBlob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `유년부_감사통합패키지_${selectedYear}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      alert('감사 패키지 생성 실패: ' + e.message);
+    }
+  };
 
   async function openPinModal() {
     try {
@@ -1147,6 +1257,7 @@
     deleteClaim,
     approveStep,
     rejectClaim,
+    syncClaimToLedger,
     requestSignLink,
     printClaimA4,
     setPrintSize,

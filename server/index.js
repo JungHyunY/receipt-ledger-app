@@ -36,6 +36,7 @@ const {
   getApprovalPins,
   getApprovalPinStatus,
   saveApprovalPins,
+  verifySecret,
   getMasterCodes,
   saveMasterCodes,
   getMasterCodePassword,
@@ -354,7 +355,37 @@ app.get('/api/church/master/status', (req, res) => {
   res.json({ success: true, passwordSet: Boolean(getMasterCodePassword()) });
 });
 
+const authFailMap = new Map();
+function checkPinRateLimit(req, scope) {
+  const ip = req.ip || req.headers['x-forwarded-for'] || 'local';
+  const key = `${scope}:${ip}`;
+  const now = Date.now();
+  const entry = authFailMap.get(key);
+  if (entry && entry.blockedUntil > now) {
+    return Math.ceil((entry.blockedUntil - now) / 1000);
+  }
+  return 0;
+}
+function recordPinFailure(req, scope) {
+  const ip = req.ip || req.headers['x-forwarded-for'] || 'local';
+  const key = `${scope}:${ip}`;
+  const now = Date.now();
+  const entry = authFailMap.get(key) || { count: 0, blockedUntil: 0 };
+  entry.count += 1;
+  if (entry.count >= 5) {
+    entry.blockedUntil = now + 60_000;
+    entry.count = 0;
+  }
+  authFailMap.set(key, entry);
+}
+function clearPinFailures(req, scope) {
+  const ip = req.ip || req.headers['x-forwarded-for'] || 'local';
+  authFailMap.delete(`${scope}:${ip}`);
+}
+
 app.post('/api/church/master/verify', (req, res) => {
+  const waitSec = checkPinRateLimit(req, 'master');
+  if (waitSec > 0) return res.status(429).json({ success: false, error: `비밀번호 오입력 제한: ${waitSec}초 후 다시 시도하세요.` });
   const pw = String(req.body?.password || '').trim();
   const stored = getMasterCodePassword();
   if (!stored) {
@@ -362,19 +393,25 @@ app.post('/api/church/master/verify', (req, res) => {
       return res.status(400).json({ success: false, error: '최초 설정 시 4자리 이상 비밀번호를 입력해주세요.' });
     }
     setMasterCodePassword(pw);
-  } else if (pw !== stored) {
+  } else if (!verifySecret(pw, stored)) {
+    recordPinFailure(req, 'master');
     return res.status(403).json({ success: false, error: '마스터 코드 비밀번호가 일치하지 않습니다.' });
   }
+  clearPinFailures(req, 'master');
   const codes = getMasterCodes(ALL_CHURCH_CODES, ALL_INCOME_CODES, DEFAULT_DEPARTMENTS);
   res.json({ success: true, ...codes });
 });
 
 app.post('/api/church/master/codes', (req, res) => {
+  const waitSec = checkPinRateLimit(req, 'master');
+  if (waitSec > 0) return res.status(429).json({ success: false, error: `비밀번호 오입력 제한: ${waitSec}초 후 다시 시도하세요.` });
   const pw = String(req.body?.password || '').trim();
   const stored = getMasterCodePassword();
-  if (!stored || pw !== stored) {
+  if (!stored || !verifySecret(pw, stored)) {
+    recordPinFailure(req, 'master');
     return res.status(403).json({ success: false, error: '마스터 코드 비밀번호가 일치하지 않습니다.' });
   }
+  clearPinFailures(req, 'master');
   const cleanList = (arr) => (Array.isArray(arr) ? arr : [])
     .map(c => ({
       code: String(c.code || '').trim().toUpperCase(),
@@ -1693,7 +1730,7 @@ function buildApprovalPatch(role, { signerName, signatureData, pin }) {
     : role === 'director' ? pins.directorPin
     : role === 'minister' ? pins.ministerPin
     : '';
-  if (requiredPin && String(pin || '').trim() !== requiredPin) {
+  if (requiredPin && !verifySecret(pin, requiredPin)) {
     return { statusCode: 403, error: '결재자 PIN이 일치하지 않습니다.' };
   }
   const now = new Date().toISOString();
@@ -1712,9 +1749,9 @@ function buildRejectionPatch(role, { pin, reason }) {
     : role === 'minister' ? pins.ministerPin
     : '';
   if (rolePin) {
-    if (suppliedPin !== rolePin) return { statusCode: 403, error: '결재자 PIN이 일치하지 않습니다.' };
+    if (!verifySecret(suppliedPin, rolePin)) return { statusCode: 403, error: '결재자 PIN이 일치하지 않습니다.' };
   } else if (pins.accountantPin || pins.directorPin || pins.ministerPin) {
-    const validAny = [pins.accountantPin, pins.directorPin, pins.ministerPin].filter(Boolean).includes(suppliedPin);
+    const validAny = [pins.accountantPin, pins.directorPin, pins.ministerPin].filter(Boolean).some(st => verifySecret(suppliedPin, st));
     if (!validAny) return { statusCode: 403, error: '반려하려면 결재자 PIN을 입력해주세요.' };
   }
   return { patch: { status: 'REJECTED', rejectReason: String(reason || '').trim() || '반려됨' } };
@@ -1722,6 +1759,8 @@ function buildRejectionPatch(role, { pin, reason }) {
 
 app.post('/api/claims/:id/approve', (req, res) => {
   try {
+    const waitSec = checkPinRateLimit(req, 'claims');
+    if (waitSec > 0) return res.status(429).json({ success: false, error: `PIN 오입력 제한: ${waitSec}초 후 다시 시도하세요.` });
     const existing = getClaimById(req.params.id);
     if (!existing) return res.status(404).json({ success: false, error: '청구서를 찾을 수 없습니다.' });
     if (isPastYear(existing.fiscalYear) || isPastYear(existing.claimDate)) {
@@ -1729,7 +1768,11 @@ app.post('/api/claims/:id/approve', (req, res) => {
     }
     const { role, signerName, signatureData, pin } = req.body || {};
     const result = buildApprovalPatch(role, { signerName, signatureData, pin });
-    if (result.error) return res.status(result.statusCode).json({ success: false, error: result.error });
+    if (result.error) {
+      if (result.statusCode === 403) recordPinFailure(req, 'claims');
+      return res.status(result.statusCode).json({ success: false, error: result.error });
+    }
+    clearPinFailures(req, 'claims');
     const updated = updateClaim(req.params.id, result.patch);
     res.json({ success: true, data: updated });
   } catch (err) {
@@ -1739,13 +1782,19 @@ app.post('/api/claims/:id/approve', (req, res) => {
 
 app.post('/api/claims/:id/reject', (req, res) => {
   try {
+    const waitSec = checkPinRateLimit(req, 'claims');
+    if (waitSec > 0) return res.status(429).json({ success: false, error: `PIN 오입력 제한: ${waitSec}초 후 다시 시도하세요.` });
     const existing = getClaimById(req.params.id);
     if (!existing) return res.status(404).json({ success: false, error: '청구서를 찾을 수 없습니다.' });
     if (isPastYear(existing.fiscalYear) || isPastYear(existing.claimDate)) {
       return pastYearForbidden(res);
     }
     const result = buildRejectionPatch(req.body?.role, { pin: req.body?.pin, reason: req.body?.reason });
-    if (result.error) return res.status(result.statusCode).json({ success: false, error: result.error });
+    if (result.error) {
+      if (result.statusCode === 403) recordPinFailure(req, 'claims');
+      return res.status(result.statusCode).json({ success: false, error: result.error });
+    }
+    clearPinFailures(req, 'claims');
     const updated = updateClaim(req.params.id, result.patch);
     res.json({ success: true, data: updated });
   } catch (err) {
@@ -1830,6 +1879,70 @@ app.post('/api/sign-request/:token', (req, res) => {
     const updated = updateClaim(link.claimId, result.patch);
     markClaimSignLinkUsed(link.token);
     res.json({ success: true, data: updated });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/claims/:id/sync-ledger', (req, res) => {
+  try {
+    const existing = getClaimById(req.params.id);
+    if (!existing) return res.status(404).json({ success: false, error: '청구서를 찾을 수 없습니다.' });
+    if (isPastYear(existing.fiscalYear) || isPastYear(existing.claimDate)) return pastYearForbidden(res);
+    if (existing.status !== 'APPROVED') {
+      return res.status(400).json({ success: false, error: '최종 승인(APPROVED)된 청구서만 장부에 반영할 수 있습니다.' });
+    }
+    if (existing.ledgerSyncedAt) {
+      return res.status(400).json({ success: false, error: '이미 장부에 반영된 청구서입니다.' });
+    }
+
+    const mode = req.body?.mode === 'both' ? 'both' : 'income';
+    const targetDate = existing.receiptDate || existing.claimDate || new Date().toISOString().split('T')[0];
+    const items = Array.isArray(existing.items) ? existing.items : [];
+    const firstDesc = items[0] ? `${items[0].codeLabel || ''}${items[0].detail ? ' - ' + items[0].detail : ''}` : '청구액';
+    const summaryLabel = items.length > 1 ? `${firstDesc} 외 ${items.length - 1}건` : firstDesc;
+
+    const incId = `inc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    insertIncome({
+      id: incId,
+      date: targetDate,
+      code: 'A01',
+      codeLabel: '청구액(부서예산 청구)',
+      donator: `${existing.departmentGroup || '교육'}사역원 ${existing.departmentName || '유년'}부`,
+      itemName: `[청구서] ${summaryLabel}`,
+      quantity: 1,
+      amount: Number(existing.totalAmount) || 0,
+      isInKind: false,
+      memo: `청구서 연동 (${existing.id})`
+    });
+
+    let createdExpenseCount = 0;
+    if (mode === 'both') {
+      for (const it of items) {
+        const amt = Number(it.amount) || 0;
+        if (amt <= 0) continue;
+        const sup = Math.round(amt / 1.1);
+        insertReceipt({
+          id: `rec_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          date: targetDate,
+          merchant: `${existing.departmentName || '유년'}부 청구정산`,
+          items: it.detail || it.codeLabel || '청구 항목',
+          quantity: Number(it.quantity) || 1,
+          amount: amt,
+          tax: amt - sup,
+          supplyAmount: sup,
+          paymentMethod: '계좌이체',
+          code: it.code || 'H04',
+          codeLabel: it.codeLabel || '',
+          memo: `청구서 연동 (${existing.id})`
+        });
+        createdExpenseCount++;
+      }
+    }
+
+    const now = new Date().toISOString();
+    const updated = updateClaim(existing.id, { ledgerSyncedAt: now, syncedIncomeId: incId });
+    res.json({ success: true, data: updated, createdIncomeId: incId, createdExpenseCount });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }

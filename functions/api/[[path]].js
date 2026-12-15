@@ -245,15 +245,32 @@ async function getBudgetSummaryD1(env, year) {
     spentMap[r.code] = { spent: Number(r.total_spent) || 0, count: Number(r.count) || 0 };
   }
 
+  const pendingMap = {};
+  try {
+    const { results: claimRows } = await env.DB.prepare(
+      `SELECT items_json FROM claims WHERE fiscal_year = ? AND status IN ('PENDING_ACCOUNTANT', 'PENDING_DIRECTOR', 'PENDING_MINISTER', 'APPROVED') AND (ledger_synced_at IS NULL OR ledger_synced_at = '')`
+    ).bind(y).all();
+    for (const cr of claimRows || []) {
+      let arr = [];
+      try { arr = JSON.parse(cr.items_json || '[]'); } catch {}
+      for (const it of arr) {
+        if (it && it.code) pendingMap[it.code] = (pendingMap[it.code] || 0) + (Number(it.amount) || 0);
+      }
+    }
+  } catch {}
+
   let totalBudget = 0;
   let totalSpent = 0;
+  let totalPendingClaims = 0;
   const items = budgetList.map((b) => {
     const info = spentMap[b.code] || { spent: 0, count: 0 };
     const actualSpent = info.spent;
+    const pendingClaimAmount = pendingMap[b.code] || 0;
     const remaining = b.amount - actualSpent;
     const burnRate = b.amount > 0 ? Math.round((actualSpent / b.amount) * 1000) / 10 : (actualSpent > 0 ? 100 : 0);
     totalBudget += b.amount;
     totalSpent += actualSpent;
+    totalPendingClaims += pendingClaimAmount;
     return {
       year: b.year,
       code: b.code,
@@ -261,6 +278,7 @@ async function getBudgetSummaryD1(env, year) {
       category: b.category,
       budgetAmount: b.amount,
       actualSpent,
+      pendingClaimAmount,
       remaining,
       burnRate,
       receiptCount: info.count,
@@ -272,6 +290,7 @@ async function getBudgetSummaryD1(env, year) {
     year: y,
     totalBudget,
     totalSpent,
+    totalPendingClaims,
     totalRemaining: totalBudget - totalSpent,
     overallBurnRate: totalBudget > 0 ? Math.round((totalSpent / totalBudget) * 1000) / 10 : 0,
     items
@@ -749,14 +768,42 @@ export async function onRequest(context) {
       const pw = await getMasterPwD1();
       return json({ success: true, passwordSet: Boolean(pw) });
     }
+    const hashSecretD1 = async (plain) => {
+      const s = String(plain || '').trim();
+      if (!s) return '';
+      if (s.startsWith('sha256$')) return s;
+      const saltBytes = crypto.getRandomValues(new Uint8Array(12));
+      const salt = Array.from(saltBytes).map(b => b.toString(16).padStart(2, '0')).join('');
+      const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${salt}:${s}`));
+      const digest = Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+      return `sha256$${salt}$${digest}`;
+    };
+    const verifySecretD1 = async (plain, stored) => {
+      const s = String(plain || '').trim();
+      const st = String(stored || '');
+      if (!st) return false;
+      if (st.startsWith('sha256$')) {
+        const parts = st.split('$');
+        if (parts.length !== 3) return false;
+        const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${parts[1]}:${s}`));
+        const digest = Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+        if (digest.length !== parts[2].length) return false;
+        let diff = 0;
+        for (let i = 0; i < digest.length; i++) diff |= digest.charCodeAt(i) ^ parts[2].charCodeAt(i);
+        return diff === 0;
+      }
+      return s === st;
+    };
+
     if (path === '/church/master/verify' && method === 'POST') {
       const b = await request.json().catch(() => ({}));
       const pw = String(b.password || '').trim();
       const stored = await getMasterPwD1();
       if (!stored) {
         if (!b.setup || pw.length < 4) return json({ success: false, error: '최초 설정 시 4자리 이상 비밀번호를 입력해주세요.' }, 400);
-        await env.DB.prepare(`INSERT INTO app_settings (key, value, updated_at) VALUES ('master_code_password', ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP`).bind(pw).run();
-      } else if (pw !== stored) {
+        const hashed = await hashSecretD1(pw);
+        await env.DB.prepare(`INSERT INTO app_settings (key, value, updated_at) VALUES ('master_code_password', ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP`).bind(hashed).run();
+      } else if (!(await verifySecretD1(pw, stored))) {
         return json({ success: false, error: '마스터 코드 비밀번호가 일치하지 않습니다.' }, 403);
       }
       const codes = await getMasterCodesD1();
@@ -766,7 +813,7 @@ export async function onRequest(context) {
       const b = await request.json().catch(() => ({}));
       const pw = String(b.password || '').trim();
       const stored = await getMasterPwD1();
-      if (!stored || pw !== stored) return json({ success: false, error: '마스터 코드 비밀번호가 일치하지 않습니다.' }, 403);
+      if (!stored || !(await verifySecretD1(pw, stored))) return json({ success: false, error: '마스터 코드 비밀번호가 일치하지 않습니다.' }, 403);
       const cleanList = (arr) => (Array.isArray(arr) ? arr : [])
         .map(c => ({
           code: String(c.code || '').trim().toUpperCase(),
@@ -791,7 +838,8 @@ export async function onRequest(context) {
       const newPw = String(b.newPassword || '').trim();
       if (newPw) {
         if (newPw.length < 4) return json({ success: false, error: '새 비밀번호는 4자리 이상이어야 합니다.' }, 400);
-        await env.DB.prepare(`INSERT INTO app_settings (key, value, updated_at) VALUES ('master_code_password', ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP`).bind(newPw).run();
+        const hashedNew = await hashSecretD1(newPw);
+        await env.DB.prepare(`INSERT INTO app_settings (key, value, updated_at) VALUES ('master_code_password', ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP`).bind(hashedNew).run();
       }
       return json({ success: true, expenseCodes, incomeCodes, departments });
     }
@@ -1476,6 +1524,8 @@ ${digest}`;
           minister_name TEXT DEFAULT '',
           minister_approved_at TEXT DEFAULT '',
           minister_signature TEXT DEFAULT '',
+          ledger_synced_at TEXT DEFAULT '',
+          synced_income_id TEXT DEFAULT '',
           reject_reason TEXT DEFAULT '',
           memo TEXT DEFAULT '',
           created_at TEXT,
@@ -1485,6 +1535,8 @@ ${digest}`;
       try { await env.DB.prepare(`ALTER TABLE claims ADD COLUMN accountant_signature TEXT DEFAULT ''`).run(); } catch {}
       try { await env.DB.prepare(`ALTER TABLE claims ADD COLUMN director_signature TEXT DEFAULT ''`).run(); } catch {}
       try { await env.DB.prepare(`ALTER TABLE claims ADD COLUMN minister_signature TEXT DEFAULT ''`).run(); } catch {}
+      try { await env.DB.prepare(`ALTER TABLE claims ADD COLUMN ledger_synced_at TEXT DEFAULT ''`).run(); } catch {}
+      try { await env.DB.prepare(`ALTER TABLE claims ADD COLUMN synced_income_id TEXT DEFAULT ''`).run(); } catch {}
     };
     const mapClaimD1 = (r) => {
       if (!r) return null;
@@ -1513,6 +1565,8 @@ ${digest}`;
         ministerName: r.minister_name || '',
         ministerApprovedAt: r.minister_approved_at || '',
         ministerSignature: r.minister_signature || '',
+        ledgerSyncedAt: r.ledger_synced_at || '',
+        syncedIncomeId: r.synced_income_id || '',
         rejectReason: r.reject_reason || '',
         memo: r.memo || '',
         createdAt: r.created_at || '',
@@ -1551,9 +1605,9 @@ ${digest}`;
       const b = await request.json();
       const current = await loadApprovalPinsD1();
       const next = {
-        accountantPin: b.accountantPin !== undefined ? String(b.accountantPin).trim() : current.accountantPin,
-        directorPin: b.directorPin !== undefined ? String(b.directorPin).trim() : current.directorPin,
-        ministerPin: b.ministerPin !== undefined ? String(b.ministerPin).trim() : current.ministerPin
+        accountantPin: b.accountantPin !== undefined ? await hashSecretD1(b.accountantPin) : current.accountantPin,
+        directorPin: b.directorPin !== undefined ? await hashSecretD1(b.directorPin) : current.directorPin,
+        ministerPin: b.ministerPin !== undefined ? await hashSecretD1(b.ministerPin) : current.ministerPin
       };
       await env.DB.prepare(
         `INSERT INTO app_settings (key, value, updated_at) VALUES ('approval_pins', ?, CURRENT_TIMESTAMP)
@@ -1637,7 +1691,7 @@ ${digest}`;
           : b.role === 'director' ? pins.directorPin
           : b.role === 'minister' ? pins.ministerPin
           : '';
-        if (requiredPin && String(b.pin || '').trim() !== requiredPin) {
+        if (requiredPin && !(await verifySecretD1(b.pin, requiredPin))) {
           return { error: json({ success: false, error: '결재자 PIN이 일치하지 않습니다.' }, 403) };
         }
         if (b.role === 'submit') { merged.status = 'PENDING_ACCOUNTANT'; merged.rejectReason = ''; }
@@ -1652,9 +1706,13 @@ ${digest}`;
           : b.role === 'minister' ? pins.ministerPin
           : '';
         if (rolePin) {
-          if (suppliedPin !== rolePin) return { error: json({ success: false, error: '결재자 PIN이 일치하지 않습니다.' }, 403) };
+          if (!(await verifySecretD1(suppliedPin, rolePin))) return { error: json({ success: false, error: '결재자 PIN이 일치하지 않습니다.' }, 403) };
         } else if (pins.accountantPin || pins.directorPin || pins.ministerPin) {
-          const validAny = [pins.accountantPin, pins.directorPin, pins.ministerPin].filter(Boolean).includes(suppliedPin);
+          const validList = [pins.accountantPin, pins.directorPin, pins.ministerPin].filter(Boolean);
+          let validAny = false;
+          for (const st of validList) {
+            if (await verifySecretD1(suppliedPin, st)) { validAny = true; break; }
+          }
           if (!validAny) return { error: json({ success: false, error: '반려하려면 결재자 PIN을 입력해주세요.' }, 403) };
         }
         merged.status = 'REJECTED';
@@ -1738,6 +1796,67 @@ ${digest}`;
         await env.DB.prepare(`UPDATE claim_sign_links SET used_at = ? WHERE token = ?`).bind(new Date().toISOString(), token).run();
         return json({ success: true, data: resObj.data });
       }
+    }
+
+    const claimSyncMatch = path.match(/^\/claims\/([^/]+)\/sync-ledger$/);
+    if (claimSyncMatch && method === 'POST') {
+      await ensureClaimsTableD1();
+      const id = decodeURIComponent(claimSyncMatch[1]);
+      const existingRow = await env.DB.prepare(`SELECT * FROM claims WHERE id = ?`).bind(id).first();
+      if (!existingRow) return json({ success: false, error: '청구서를 찾을 수 없습니다.' }, 404);
+      const existing = mapClaimD1(existingRow);
+      if (isPastYear(existing.fiscalYear) || isPastYear(existing.claimDate)) return pastYearForbidden();
+      if (existing.status !== 'APPROVED') return json({ success: false, error: '최종 승인(APPROVED)된 청구서만 장부에 반영할 수 있습니다.' }, 400);
+      if (existing.ledgerSyncedAt) return json({ success: false, error: '이미 장부에 반영된 청구서입니다.' }, 400);
+
+      const b = await request.json().catch(() => ({}));
+      const mode = b.mode === 'both' ? 'both' : 'income';
+      const now = new Date().toISOString();
+      const targetDate = existing.receiptDate || existing.claimDate || now.split('T')[0];
+      const items = Array.isArray(existing.items) ? existing.items : [];
+      const firstDesc = items[0] ? `${items[0].codeLabel || ''}${items[0].detail ? ' - ' + items[0].detail : ''}` : '청구액';
+      const summaryLabel = items.length > 1 ? `${firstDesc} 외 ${items.length - 1}건` : firstDesc;
+      const incId = `inc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+      await env.DB.prepare(
+        `INSERT INTO income_records (id, date, code, code_label, donator, item_name, quantity, amount, is_in_kind, memo, created_at)
+         VALUES (?, ?, 'A01', '청구액(부서예산 청구)', ?, ?, 1, ?, 0, ?, ?)`
+      ).bind(
+        incId, targetDate,
+        `${existing.departmentGroup || '교육'}사역원 ${existing.departmentName || '유년'}부`,
+        `[청구서] ${summaryLabel}`,
+        Number(existing.totalAmount) || 0,
+        `청구서 연동 (${existing.id})`,
+        now
+      ).run();
+
+      let createdExpenseCount = 0;
+      if (mode === 'both') {
+        const stmts = [];
+        for (const it of items) {
+          const amt = Number(it.amount) || 0;
+          if (amt <= 0) continue;
+          const sup = Math.round(amt / 1.1);
+          const recId = `rec_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+          stmts.push(
+            env.DB.prepare(
+              `INSERT INTO receipts (id, date, merchant, items, quantity, amount, tax, supply_amount, payment_method, code, code_label, memo, file_path, file_name, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, '계좌이체', ?, ?, ?, '', '', ?)`
+            ).bind(
+              recId, targetDate, `${existing.departmentName || '유년'}부 청구정산`,
+              it.detail || it.codeLabel || '청구 항목', Number(it.quantity) || 1,
+              amt, amt - sup, sup, it.code || 'H04', it.codeLabel || '',
+              `청구서 연동 (${existing.id})`, now
+            )
+          );
+          createdExpenseCount++;
+        }
+        if (stmts.length > 0) await env.DB.batch(stmts);
+      }
+
+      await env.DB.prepare(`UPDATE claims SET ledger_synced_at=?, synced_income_id=?, updated_at=? WHERE id=?`).bind(now, incId, now, id).run();
+      const updated = await env.DB.prepare(`SELECT * FROM claims WHERE id = ?`).bind(id).first();
+      return json({ success: true, data: mapClaimD1(updated), createdIncomeId: incId, createdExpenseCount });
     }
 
     const claimActionMatch = path.match(/^\/claims\/([^/]+)\/(approve|reject)$/);

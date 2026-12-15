@@ -297,6 +297,10 @@
               <i data-lucide="file-text" class="w-3.5 h-3.5 text-yds-pineTeal-600"></i>
               <span>감사용 PDF</span>
             </button>
+            <button onclick="window.downloadAuditPackage()" class="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-yds-pineTeal-600 hover:bg-yds-pineTeal-700 text-white border border-yds-pineTeal-700 flex items-center gap-1.5 font-mono shadow-xs" title="예산결산·승인청구서·백업JSON 통합 감사 패키지(.ZIP) 다운로드">
+              <i data-lucide="archive" class="w-3.5 h-3.5"></i>
+              <span>감사 패키지(.ZIP)</span>
+            </button>
             <button onclick="clearAll()" class="px-2.5 py-1.5 text-xs text-rose-600 hover:bg-rose-50 rounded-lg transition-colors border border-transparent hover:border-rose-200" title="전체 삭제">
               <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
             </button>
@@ -1848,10 +1852,24 @@
         return;
       }
 
+      const dupCounts = {};
+      records.forEach(rec => {
+        const a = Number(rec.amount) || 0;
+        const m = String(rec.merchant || '').trim().toLowerCase();
+        if (rec.date && a > 0 && m) {
+          const k = `${rec.date}|${a}|${m}`;
+          dupCounts[k] = (dupCounts[k] || 0) + 1;
+        }
+      });
+
       let totalSum = 0;
       tbody.innerHTML = filtered.map((r, i) => {
         const amt = Number(r.amount) || 0;
         totalSum += amt;
+        const dupKey = (r.date && amt > 0 && String(r.merchant || '').trim())
+          ? `${r.date}|${amt}|${String(r.merchant || '').trim().toLowerCase()}`
+          : '';
+        const isDuplicate = dupKey ? (dupCounts[dupKey] || 0) > 1 : false;
         const sup = Number(r.supplyAmount) || Math.round(amt / 1.1);
         const tax = Number(r.tax) || (amt - sup);
         const qty = Number(r.quantity) || 1;
@@ -1881,8 +1899,11 @@
         const roInputClass = rowReadOnly ? 'bg-yds-canvas text-yds-ink-500 cursor-not-allowed' : 'bg-white text-yds-ink-900';
 
         return `
-          <tr class="hover:bg-yds-canvas transition-colors ${rowReadOnly ? 'opacity-90' : ''}">
-            <td class="py-2.5 px-3 text-center font-mono text-yds-ink-400 font-medium">${String(i + 1).padStart(2, '0')}</td>
+          <tr class="hover:bg-yds-canvas transition-colors ${rowReadOnly ? 'opacity-90' : ''} ${isDuplicate ? 'bg-amber-50/60' : ''}">
+            <td class="py-2.5 px-3 text-center font-mono text-yds-ink-400 font-medium">
+              <div>${String(i + 1).padStart(2, '0')}</div>
+              ${isDuplicate ? `<span class="inline-block mt-0.5 px-1 py-0.2 rounded bg-amber-100 text-amber-800 border border-amber-300 text-[9px] font-bold" title="동일 날짜·가맹점·금액 영수증이 2건 이상 있습니다">중복의심</span>` : ''}
+            </td>
             <td class="py-2.5 px-3">
               <input type="date" ${disAttr} value="${r.date || ''}" onchange="updateRecordField('${r.id}', 'date', this.value)" class="${roInputClass} border border-yds-borderStrong rounded px-2 py-1 text-xs w-full font-mono focus:outline-none focus:border-yds-pineTeal-500 shadow-2xs">
             </td>
@@ -2440,7 +2461,10 @@
               </div>
               <div id="budget_won_${item.code}" class="text-[10px] font-mono text-yds-ink-400 mt-0.5">${item.budgetAmount.toLocaleString()}원</div>
             </td>
-            <td class="py-2.5 px-3 text-right font-mono text-yds-ink-700">${item.actualSpent.toLocaleString()}원</td>
+            <td class="py-2.5 px-3 text-right font-mono text-yds-ink-700">
+              <div>${item.actualSpent.toLocaleString()}원</div>
+              ${(Number(item.pendingClaimAmount) || 0) > 0 ? `<div class="text-[10px] text-amber-700 font-semibold mt-0.5">청구대기 +${Number(item.pendingClaimAmount).toLocaleString()}원</div>` : ''}
+            </td>
             <td id="budget_rem_${item.code}" class="py-2.5 px-3 text-right font-mono font-bold ${item.remaining >= 0 ? 'text-yds-pineTeal-700' : 'text-rose-600'}">${item.remaining.toLocaleString()}원</td>
             <td class="py-2.5 px-3">
               <div class="flex items-center gap-2">

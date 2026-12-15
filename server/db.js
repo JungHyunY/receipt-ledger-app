@@ -1,5 +1,6 @@
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const { DatabaseSync } = require('node:sqlite');
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
@@ -100,6 +101,8 @@ db.exec(`
     minister_name TEXT DEFAULT '',
     minister_approved_at TEXT DEFAULT '',
     minister_signature TEXT DEFAULT '',
+    ledger_synced_at TEXT DEFAULT '',
+    synced_income_id TEXT DEFAULT '',
     reject_reason TEXT DEFAULT '',
     memo TEXT DEFAULT '',
     created_at TEXT,
@@ -119,6 +122,8 @@ try { db.exec(`ALTER TABLE bulletins ADD COLUMN class_stats_json TEXT DEFAULT '[
 try { db.exec(`ALTER TABLE claims ADD COLUMN accountant_signature TEXT DEFAULT '';`); } catch {}
 try { db.exec(`ALTER TABLE claims ADD COLUMN director_signature TEXT DEFAULT '';`); } catch {}
 try { db.exec(`ALTER TABLE claims ADD COLUMN minister_signature TEXT DEFAULT '';`); } catch {}
+try { db.exec(`ALTER TABLE claims ADD COLUMN ledger_synced_at TEXT DEFAULT '';`); } catch {}
+try { db.exec(`ALTER TABLE claims ADD COLUMN synced_income_id TEXT DEFAULT '';`); } catch {}
 
 function getAllReceipts() {
   const query = db.prepare(`SELECT * FROM receipts ORDER BY date ASC, created_at ASC`);
@@ -347,17 +352,39 @@ function getBudgetSummary(year) {
     };
   });
 
+  // 해당 연도 미반영 청구서(결재진행/승인) 가집행 금액 집계
+  const pendingMap = {};
+  try {
+    const claimRows = db.prepare(`
+      SELECT items_json FROM claims
+      WHERE fiscal_year = ? AND status IN ('PENDING_ACCOUNTANT', 'PENDING_DIRECTOR', 'PENDING_MINISTER', 'APPROVED')
+        AND (ledger_synced_at IS NULL OR ledger_synced_at = '')
+    `).all(y);
+    claimRows.forEach(cr => {
+      let arr = [];
+      try { arr = JSON.parse(cr.items_json || '[]'); } catch {}
+      arr.forEach(it => {
+        if (it && it.code) {
+          pendingMap[it.code] = (pendingMap[it.code] || 0) + (Number(it.amount) || 0);
+        }
+      });
+    });
+  } catch {}
+
   let totalBudget = 0;
   let totalSpent = 0;
+  let totalPendingClaims = 0;
 
   const items = budgetList.map(b => {
     const spentInfo = spentMap[b.code] || { spent: 0, count: 0 };
     const actualSpent = spentInfo.spent;
+    const pendingClaimAmount = pendingMap[b.code] || 0;
     const remaining = b.amount - actualSpent;
     const burnRate = b.amount > 0 ? Math.round((actualSpent / b.amount) * 1000) / 10 : (actualSpent > 0 ? 100 : 0);
 
     totalBudget += b.amount;
     totalSpent += actualSpent;
+    totalPendingClaims += pendingClaimAmount;
 
     return {
       year: b.year,
@@ -366,6 +393,7 @@ function getBudgetSummary(year) {
       category: b.category,
       budgetAmount: b.amount,
       actualSpent,
+      pendingClaimAmount,
       remaining,
       burnRate,
       receiptCount: spentInfo.count,
@@ -380,6 +408,7 @@ function getBudgetSummary(year) {
     year: y,
     totalBudget,
     totalSpent,
+    totalPendingClaims,
     totalRemaining,
     overallBurnRate,
     items
@@ -822,6 +851,7 @@ module.exports = {
   getApprovalPins,
   getApprovalPinStatus,
   saveApprovalPins,
+  verifySecret,
   getMasterCodes,
   saveMasterCodes,
   getMasterCodePassword,
@@ -859,6 +889,8 @@ function mapClaimRow(r) {
     ministerName: r.minister_name || '',
     ministerApprovedAt: r.minister_approved_at || '',
     ministerSignature: r.minister_signature || '',
+    ledgerSyncedAt: r.ledger_synced_at || '',
+    syncedIncomeId: r.synced_income_id || '',
     rejectReason: r.reject_reason || '',
     memo: r.memo || '',
     createdAt: r.created_at || '',
@@ -893,8 +925,9 @@ function insertClaim(data) {
       accountant_name, accountant_approved_at, accountant_signature,
       director_name, director_approved_at, director_signature,
       minister_name, minister_approved_at, minister_signature,
+      ledger_synced_at, synced_income_id,
       reject_reason, memo, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id, fiscalYear, claimDate, data.receiptDate || '',
     data.departmentGroup || '교육', data.departmentName || '유년', data.departmentType || '부',
@@ -903,6 +936,7 @@ function insertClaim(data) {
     data.accountantName || '', data.accountantApprovedAt || '', data.accountantSignature || '',
     data.directorName || '', data.directorApprovedAt || '', data.directorSignature || '',
     data.ministerName || '', data.ministerApprovedAt || '', data.ministerSignature || '',
+    data.ledgerSyncedAt || '', data.syncedIncomeId || '',
     data.rejectReason || '', data.memo || '', now, now
   );
   return getClaimById(id);
@@ -925,6 +959,7 @@ function updateClaim(id, updates) {
       accountant_name = ?, accountant_approved_at = ?, accountant_signature = ?,
       director_name = ?, director_approved_at = ?, director_signature = ?,
       minister_name = ?, minister_approved_at = ?, minister_signature = ?,
+      ledger_synced_at = ?, synced_income_id = ?,
       reject_reason = ?, memo = ?, updated_at = ?
     WHERE id = ?
   `).run(
@@ -949,6 +984,8 @@ function updateClaim(id, updates) {
     merged.ministerName || '',
     merged.ministerApprovedAt || '',
     merged.ministerSignature || '',
+    merged.ledgerSyncedAt || '',
+    merged.syncedIncomeId || '',
     merged.rejectReason || '',
     merged.memo || '',
     now,
@@ -985,12 +1022,36 @@ function getApprovalPinStatus() {
   };
 }
 
+function hashSecret(plain) {
+  const s = String(plain || '').trim();
+  if (!s) return '';
+  if (s.startsWith('sha256$')) return s;
+  const salt = crypto.randomBytes(12).toString('hex');
+  const digest = crypto.createHash('sha256').update(`${salt}:${s}`).digest('hex');
+  return `sha256$${salt}$${digest}`;
+}
+
+function verifySecret(plain, stored) {
+  const s = String(plain || '').trim();
+  const st = String(stored || '');
+  if (!st) return false;
+  if (st.startsWith('sha256$')) {
+    const parts = st.split('$');
+    if (parts.length !== 3) return false;
+    const digest = crypto.createHash('sha256').update(`${parts[1]}:${s}`).digest('hex');
+    const a = Buffer.from(digest, 'hex');
+    const b = Buffer.from(parts[2], 'hex');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+  return s === st;
+}
+
 function saveApprovalPins(patch = {}) {
   const current = getApprovalPins();
   const next = {
-    accountantPin: patch.accountantPin !== undefined ? String(patch.accountantPin).trim() : current.accountantPin,
-    directorPin: patch.directorPin !== undefined ? String(patch.directorPin).trim() : current.directorPin,
-    ministerPin: patch.ministerPin !== undefined ? String(patch.ministerPin).trim() : current.ministerPin
+    accountantPin: patch.accountantPin !== undefined ? hashSecret(patch.accountantPin) : current.accountantPin,
+    directorPin: patch.directorPin !== undefined ? hashSecret(patch.directorPin) : current.directorPin,
+    ministerPin: patch.ministerPin !== undefined ? hashSecret(patch.ministerPin) : current.ministerPin
   };
   const now = new Date().toISOString();
   db.prepare(`
@@ -1043,7 +1104,7 @@ function setMasterCodePassword(pw) {
   db.prepare(`
     INSERT INTO app_settings (key, value, updated_at) VALUES ('master_code_password', ?, ?)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-  `).run(String(pw || '').trim(), now);
+  `).run(hashSecret(pw), now);
 }
 
 function ensureClaimSignLinksTable() {
