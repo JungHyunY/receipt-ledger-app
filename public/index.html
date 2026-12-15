@@ -263,6 +263,18 @@
         </div>
       </div>
 
+      <!-- KakaoTalk Pending Approval Queue (Visible when pending > 0) -->
+      <div id="kakaoPendingBox" class="hidden bg-amber-50/70 border border-amber-300 rounded-xl p-4 shadow-xs space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="px-2 py-0.5 text-[11px] font-mono font-bold rounded bg-amber-500 text-white">카톡 접수 대기</span>
+            <h3 class="text-xs font-bold text-yds-ink-900">카카오톡으로 접수된 영수증 (<span id="kakaoPendingCount">0</span>건) · 회계 확인 후 [OK 반영]</h3>
+          </div>
+          <button onclick="loadKakaoPending()" class="px-2.5 py-1 text-[11px] font-mono rounded bg-white hover:bg-yds-ivory text-yds-ink-700 border border-amber-300">새로고침</button>
+        </div>
+        <div id="kakaoPendingList" class="space-y-2"></div>
+      </div>
+
       <!-- Receipts Data Grid -->
       <div class="bg-white border border-yds-border rounded-xl overflow-hidden shadow-xs flex flex-col">
         <div class="px-4 sm:px-5 py-3 border-b border-yds-border flex flex-wrap items-center justify-between gap-3 bg-yds-canvas">
@@ -1609,9 +1621,72 @@
         renderMonthTabs();
         renderTable();
         await updateLiveBudgetBanner();
+        await loadKakaoPending();
       } catch (e) {
         console.error('DB 영수증 로드 실패', e);
       }
+    }
+
+    let kakaoPendingItems = [];
+    async function loadKakaoPending() {
+      try {
+        const res = await fetch('/api/kakao/pending');
+        const json = await res.json();
+        kakaoPendingItems = (json && json.success && Array.isArray(json.data)) ? json.data : [];
+      } catch {
+        kakaoPendingItems = [];
+      }
+      const box = document.getElementById('kakaoPendingBox');
+      const countEl = document.getElementById('kakaoPendingCount');
+      const listEl = document.getElementById('kakaoPendingList');
+      if (!box || !listEl) return;
+      if (kakaoPendingItems.length === 0) {
+        box.classList.add('hidden');
+        listEl.innerHTML = '';
+        return;
+      }
+      box.classList.remove('hidden');
+      if (countEl) countEl.innerText = kakaoPendingItems.length;
+
+      const codeOpts = (sel) => (churchCodes || []).map(c => `<option value="${c.code}" ${c.code === sel ? 'selected' : ''}>[${c.code}] ${c.label}</option>`).join('');
+      listEl.innerHTML = kakaoPendingItems.map(p => `
+        <div class="bg-white border border-amber-200 rounded-lg p-3 flex flex-wrap items-center gap-2 text-xs">
+          ${p.filePath ? `<button onclick="viewImage('${p.filePath}')" class="px-2 py-1.5 rounded bg-yds-ivory hover:bg-[#EAE4DC] text-yds-pineTeal-700 border border-yds-borderStrong font-mono shrink-0">사진보기</button>` : `<span class="px-2 py-1 text-[11px] font-mono text-yds-ink-400">사진없음</span>`}
+          <input id="kp_date_${p.id}" type="date" value="${p.date || ''}" class="bg-white border border-yds-borderStrong rounded px-2 py-1 font-mono text-xs w-32">
+          <input id="kp_merchant_${p.id}" type="text" value="${p.merchant || ''}" placeholder="가맹점" class="bg-white border border-yds-borderStrong rounded px-2 py-1 text-xs w-32">
+          <input id="kp_items_${p.id}" type="text" value="${p.items || ''}" placeholder="품목" class="bg-white border border-yds-borderStrong rounded px-2 py-1 text-xs flex-1 min-w-[120px]">
+          <select id="kp_code_${p.id}" class="bg-white border border-yds-borderStrong rounded px-2 py-1 text-xs w-44">${codeOpts(p.code)}</select>
+          <input id="kp_amount_${p.id}" type="number" value="${Number(p.amount) || 0}" class="bg-white border border-yds-borderStrong rounded px-2 py-1 font-mono font-bold text-right text-xs w-24">
+          <button onclick="approveKakaoPending('${p.id}')" class="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-mono font-semibold shrink-0">OK (장부 반영)</button>
+          <button onclick="rejectKakaoPending('${p.id}')" class="px-2.5 py-1.5 rounded bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 font-mono shrink-0">반려</button>
+        </div>
+      `).join('');
+    }
+
+    async function approveKakaoPending(id) {
+      const payload = {
+        date: document.getElementById(`kp_date_${id}`)?.value || '',
+        merchant: document.getElementById(`kp_merchant_${id}`)?.value || '',
+        items: document.getElementById(`kp_items_${id}`)?.value || '',
+        code: document.getElementById(`kp_code_${id}`)?.value || 'H04',
+        amount: Number(document.getElementById(`kp_amount_${id}`)?.value) || 0
+      };
+      const res = await fetch(`/api/kakao/pending/${encodeURIComponent(id)}/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) return alert(json.error || '반영 실패');
+      await loadReceiptsFromDB();
+    }
+
+    async function rejectKakaoPending(id) {
+      if (!confirm('이 카톡 접수 건을 반려(제외)하시겠습니까?')) return;
+      const res = await fetch(`/api/kakao/pending/${encodeURIComponent(id)}/reject`, { method: 'POST' });
+      const json = await res.json();
+      if (!res.ok || !json.success) return alert(json.error || '반려 실패');
+      await loadKakaoPending();
     }
 
     let ollamaInfo = null;

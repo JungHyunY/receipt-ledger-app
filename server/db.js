@@ -114,6 +114,26 @@ db.exec(`
     value TEXT DEFAULT '',
     updated_at TEXT
   );
+
+  CREATE TABLE IF NOT EXISTS kakao_pending_receipts (
+    id TEXT PRIMARY KEY,
+    sender_key TEXT DEFAULT '',
+    date TEXT,
+    merchant TEXT,
+    items TEXT,
+    quantity INTEGER DEFAULT 1,
+    amount INTEGER DEFAULT 0,
+    tax INTEGER DEFAULT 0,
+    supply_amount INTEGER DEFAULT 0,
+    payment_method TEXT DEFAULT '카드',
+    code TEXT DEFAULT 'H04',
+    code_label TEXT DEFAULT '',
+    memo TEXT DEFAULT '',
+    file_path TEXT DEFAULT '',
+    file_name TEXT DEFAULT '',
+    status TEXT DEFAULT 'PENDING',
+    created_at TEXT
+  );
 `);
 
 // Safe migration for existing local SQLite databases
@@ -859,7 +879,11 @@ module.exports = {
   ensureClaimSignLinksTable,
   createClaimSignLink,
   getClaimSignLink,
-  markClaimSignLinkUsed
+  markClaimSignLinkUsed,
+  getPendingKakaoReceipts,
+  getPendingKakaoById,
+  insertPendingKakaoReceipt,
+  updatePendingKakaoStatus
 };
 
 function mapClaimRow(r) {
@@ -1105,6 +1129,59 @@ function setMasterCodePassword(pw) {
     INSERT INTO app_settings (key, value, updated_at) VALUES ('master_code_password', ?, ?)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
   `).run(hashSecret(pw), now);
+}
+
+function mapKakaoPendingRow(r) {
+  if (!r) return null;
+  return {
+    id: r.id,
+    senderKey: r.sender_key || '',
+    date: r.date || '',
+    merchant: r.merchant || '',
+    items: r.items || '',
+    quantity: Number(r.quantity) || 1,
+    amount: Number(r.amount) || 0,
+    tax: Number(r.tax) || 0,
+    supplyAmount: Number(r.supply_amount) || 0,
+    paymentMethod: r.payment_method || '카드',
+    code: r.code || 'H04',
+    codeLabel: r.code_label || '',
+    memo: r.memo || '',
+    filePath: r.file_path || '',
+    fileName: r.file_name || '',
+    status: r.status || 'PENDING',
+    createdAt: r.created_at || ''
+  };
+}
+
+function getPendingKakaoReceipts() {
+  const rows = db.prepare(`SELECT * FROM kakao_pending_receipts WHERE status = 'PENDING' ORDER BY created_at DESC`).all();
+  return rows.map(mapKakaoPendingRow);
+}
+
+function getPendingKakaoById(id) {
+  return mapKakaoPendingRow(db.prepare(`SELECT * FROM kakao_pending_receipts WHERE id = ?`).get(id));
+}
+
+function insertPendingKakaoReceipt(data) {
+  const id = data.id || `kko_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const now = data.createdAt || new Date().toISOString();
+  db.prepare(`
+    INSERT INTO kakao_pending_receipts
+    (id, sender_key, date, merchant, items, quantity, amount, tax, supply_amount, payment_method, code, code_label, memo, file_path, file_name, status, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?)
+  `).run(
+    id, data.senderKey || '', data.date || now.split('T')[0], data.merchant || '', data.items || '',
+    Number(data.quantity) || 1, Number(data.amount) || 0, Number(data.tax) || 0, Number(data.supplyAmount) || 0,
+    data.paymentMethod || '카드', data.code || 'H04', data.codeLabel || '', data.memo || '',
+    data.filePath || '', data.fileName || '', now
+  );
+  return getPendingKakaoById(id);
+}
+
+function updatePendingKakaoStatus(id, status) {
+  db.prepare(`UPDATE kakao_pending_receipts SET status = ? WHERE id = ?`).run(status, id);
+  return getPendingKakaoById(id);
 }
 
 function ensureClaimSignLinksTable() {

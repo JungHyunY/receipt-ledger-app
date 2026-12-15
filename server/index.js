@@ -43,7 +43,11 @@ const {
   setMasterCodePassword,
   createClaimSignLink,
   getClaimSignLink,
-  markClaimSignLinkUsed
+  markClaimSignLinkUsed,
+  getPendingKakaoReceipts,
+  getPendingKakaoById,
+  insertPendingKakaoReceipt,
+  updatePendingKakaoStatus
 } = require('./db');
 
 const app = express();
@@ -1954,6 +1958,110 @@ app.get('/api/claims/:id/export-excel', async (req, res) => {
     if (!claim) return res.status(404).json({ success: false, error: '청구서를 찾을 수 없습니다.' });
     const { exportPath, exportFileName } = await generateClaimExcel(claim);
     res.download(exportPath, exportFileName);
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 7-2. Kakao i OpenBuilder Chatbot Webhook + Pending Queue (회계 확인 후 장부 반영)
+app.post('/api/kakao/webhook', async (req, res) => {
+  const kakaoReply = (text) => res.json({
+    version: '2.0',
+    template: { outputs: [{ simpleText: { text } }] }
+  });
+  try {
+    const utterance = String(req.body?.userRequest?.utterance || '').trim();
+    const senderKey = String(req.body?.userRequest?.user?.id || '');
+    if (/^(예산|잔액|현황|집행|결산)/.test(utterance)) {
+      const curY = new Date().getFullYear();
+      const summary = getBudgetSummary(curY);
+      return kakaoReply(
+        `📊 ${curY}년 유년부 예산 현황\n• 총 예산: ${summary.totalBudget.toLocaleString()}원\n• 실지출: ${summary.totalSpent.toLocaleString()}원 (${summary.overallBurnRate}%)\n• 청구대기: ${(summary.totalPendingClaims || 0).toLocaleString()}원\n• 잔여예산: ${summary.totalRemaining.toLocaleString()}원`
+      );
+    }
+    const quickMatch = utterance.match(/^(.+?)\s+([0-9,]+)\s*원?$/);
+    if (quickMatch) {
+      const desc = quickMatch[1].trim();
+      const amount = Number(quickMatch[2].replace(/,/g, '')) || 0;
+      if (amount > 0) {
+        const today = new Date().toISOString().split('T')[0];
+        const inferred = inferChurchCode(desc, desc, '');
+        const sup = Math.round(amount / 1.1);
+        insertPendingKakaoReceipt({
+          senderKey,
+          date: today,
+          merchant: desc,
+          items: desc,
+          quantity: 1,
+          amount,
+          tax: amount - sup,
+          supplyAmount: sup,
+          paymentMethod: '카드',
+          code: inferred.code,
+          codeLabel: inferred.label,
+          memo: '[카톡 접수]'
+        });
+        return kakaoReply(`📩 유년부 회계 대기함에 접수되었습니다!\n• 날짜: ${today}\n• 내용: ${desc}\n• 금액: ${amount.toLocaleString()}원\n• 예상과목: [${inferred.code}] ${inferred.label}\n\n👉 회계 확인 후 [OK] 시 장부에 반영됩니다.`);
+      }
+    }
+    return kakaoReply('📌 유년부 회계 카톡 연동 안내\n1. 영수증 사진 전송 → 회계 대기함 접수\n2. "상호명 금액" 입력 → 회계 대기함 접수\n3. "예산" 입력 → 올해 예산·잔액 조회');
+  } catch (err) {
+    return kakaoReply(`오류: ${err.message}`);
+  }
+});
+
+app.get('/api/kakao/pending', (req, res) => {
+  try {
+    res.json({ success: true, data: getPendingKakaoReceipts() });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/kakao/pending/:id/approve', (req, res) => {
+  try {
+    const p = getPendingKakaoById(req.params.id);
+    if (!p) return res.status(404).json({ success: false, error: '대기 항목을 찾을 수 없습니다.' });
+    if (p.status !== 'PENDING') return res.status(400).json({ success: false, error: '이미 처리된 항목입니다.' });
+
+    const b = req.body || {};
+    const finalDate = b.date || p.date || new Date().toISOString().split('T')[0];
+    if (isPastYear(finalDate)) return pastYearForbidden(res, `${finalDate.slice(0, 4)}년`);
+
+    const amount = b.amount !== undefined ? Number(b.amount) : p.amount;
+    const supplyAmount = Math.round(amount / 1.1);
+    const tax = amount - supplyAmount;
+    const code = b.code || p.code || 'H04';
+    const foundCode = ALL_CHURCH_CODES.find(c => c.code === code);
+    const record = insertReceipt({
+      id: `rec_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      date: finalDate,
+      merchant: b.merchant !== undefined ? b.merchant : p.merchant,
+      items: b.items !== undefined ? b.items : p.items,
+      quantity: b.quantity !== undefined ? Number(b.quantity) : p.quantity,
+      amount,
+      tax,
+      supplyAmount,
+      paymentMethod: b.paymentMethod || p.paymentMethod || '카드',
+      code,
+      codeLabel: b.codeLabel || (foundCode ? foundCode.label : p.codeLabel),
+      memo: b.memo !== undefined ? b.memo : p.memo,
+      filePath: p.filePath || null,
+      fileName: p.fileName || null
+    });
+    updatePendingKakaoStatus(p.id, 'APPROVED');
+    res.json({ success: true, record });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/kakao/pending/:id/reject', (req, res) => {
+  try {
+    const p = getPendingKakaoById(req.params.id);
+    if (!p) return res.status(404).json({ success: false, error: '대기 항목을 찾을 수 없습니다.' });
+    updatePendingKakaoStatus(p.id, 'REJECTED');
+    res.json({ success: true });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }

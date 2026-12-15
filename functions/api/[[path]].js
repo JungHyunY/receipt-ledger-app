@@ -617,6 +617,194 @@ export async function onRequest(context) {
     return json({ success: true }, 200, { 'Set-Cookie': 'ledger_token=; Path=/; Max-Age=0' });
   }
 
+  // 1-1. Kakao i OpenBuilder Chatbot Webhook (Public with optional KAKAO_WEBHOOK_SECRET)
+  if (path === '/kakao/webhook' && method === 'POST') {
+    const kakaoReply = (text, quickReplies = []) => json({
+      version: '2.0',
+      template: {
+        outputs: [{ simpleText: { text } }],
+        ...(quickReplies.length > 0 ? { quickReplies } : {})
+      }
+    });
+
+    if (env.KAKAO_WEBHOOK_SECRET) {
+      const supplied = url.searchParams.get('secret') || request.headers.get('x-kakao-secret') || '';
+      if (supplied !== String(env.KAKAO_WEBHOOK_SECRET)) {
+        return kakaoReply('인증되지 않은 웹훅 요청입니다.');
+      }
+    }
+
+    try {
+      const body = await request.json().catch(() => ({}));
+      const utterance = String(body?.userRequest?.utterance || '').trim();
+      const params = body?.action?.params || {};
+      const detailParams = body?.action?.detailParams || {};
+
+      // Extract image URL from Kakao OpenBuilder params or utterance
+      let imageUrl = '';
+      for (const candidate of [params.receipt_image, params.image, params.imageUrl, detailParams?.receipt_image?.origin, detailParams?.receipt_image?.value]) {
+        if (typeof candidate === 'string' && /^https?:\/\//i.test(candidate.trim())) {
+          imageUrl = candidate.trim();
+          break;
+        }
+        if (candidate && typeof candidate === 'object' && typeof candidate.url === 'string') {
+          imageUrl = candidate.url;
+          break;
+        }
+      }
+      if (!imageUrl) {
+        const urlMatch = utterance.match(/https?:\/\/[^\s"'<>]+/i);
+        if (urlMatch) imageUrl = urlMatch[0];
+      }
+
+      const defaultQuick = [
+        { label: '예산 현황', action: 'message', messageText: '예산' },
+        { label: '사용법', action: 'message', messageText: '도움말' }
+      ];
+
+      // A. Receipt Image OCR + Save
+      if (imageUrl) {
+        const imgRes = await fetch(imageUrl);
+        if (!imgRes.ok) return kakaoReply(`영수증 이미지를 불러오지 못했습니다. (HTTP ${imgRes.status})`, defaultQuick);
+        const contentType = imgRes.headers.get('content-type') || 'image/jpeg';
+        const ab = await imgRes.arrayBuffer();
+        const bytes = new Uint8Array(ab);
+        let bin = '';
+        for (let i = 0; i < bytes.length; i += 8192) {
+          bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+        }
+        const base64 = btoa(bin);
+
+        const cfg = await loadConfig(env);
+        let parsed = {};
+        let ocrError = '';
+        try {
+          parsed = (cfg.aiProvider || 'gemini') === 'ollama'
+            ? await runOllamaOCR(cfg, base64)
+            : await runGeminiOCR(env, cfg, base64, contentType);
+        } catch (err) {
+          ocrError = String(err.message || err);
+        }
+
+        const today = new Date().toISOString().split('T')[0];
+        const recDate = parsed.date && /^\d{4}-\d{2}-\d{2}$/.test(parsed.date) ? parsed.date : today;
+        if (isPastYear(recDate)) {
+          return kakaoReply(`지난 연도(${recDate.slice(0, 4)}년) 영수증은 읽기 전용이므로 등록할 수 없습니다.`, defaultQuick);
+        }
+
+        let filePath = '';
+        if (env.GAS_BRIDGE_URL) {
+          try {
+            const uploaded = await uploadToGoogleDrive(env, {
+              base64,
+              mimeType: contentType,
+              fileName: `${recDate}_${Date.now()}_kakao.jpg`,
+              year: recDate.slice(0, 4)
+            });
+            if (uploaded && uploaded.fileId) filePath = `/api/images/${uploaded.fileId}`;
+          } catch {}
+        }
+        if (!filePath && base64) {
+          await env.DB.prepare(`
+            CREATE TABLE IF NOT EXISTS receipt_images (
+              id TEXT PRIMARY KEY,
+              mime_type TEXT DEFAULT 'image/webp',
+              data_base64 TEXT NOT NULL,
+              created_at TEXT
+            )
+          `).run();
+          const imgId = `d1_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+          await env.DB.prepare(
+            `INSERT INTO receipt_images (id, mime_type, data_base64, created_at) VALUES (?, ?, ?, ?)`
+          ).bind(imgId, contentType, base64, new Date().toISOString()).run();
+          filePath = `/api/images/${imgId}`;
+        }
+
+        const inferred = inferChurchCode(parsed.merchant, parsed.items, parsed.memo);
+        const amount = Number(String(parsed.amount || 0).replace(/[^0-9.-]/g, '')) || 0;
+        const tax = Number(String(parsed.tax || 0).replace(/[^0-9.-]/g, '')) || 0;
+        const supplyAmount = Number(String(parsed.supplyAmount || 0).replace(/[^0-9.-]/g, '')) || Math.max(0, amount - tax);
+        const id = `kko_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        const createdAt = new Date().toISOString();
+        const senderKey = String(body?.userRequest?.user?.id || '');
+
+        await env.DB.prepare(`
+          CREATE TABLE IF NOT EXISTS kakao_pending_receipts (
+            id TEXT PRIMARY KEY, sender_key TEXT DEFAULT '', date TEXT, merchant TEXT, items TEXT,
+            quantity INTEGER DEFAULT 1, amount INTEGER DEFAULT 0, tax INTEGER DEFAULT 0, supply_amount INTEGER DEFAULT 0,
+            payment_method TEXT DEFAULT '카드', code TEXT DEFAULT 'H04', code_label TEXT DEFAULT '', memo TEXT DEFAULT '',
+            file_path TEXT DEFAULT '', file_name TEXT DEFAULT '', status TEXT DEFAULT 'PENDING', created_at TEXT
+          )
+        `).run();
+
+        await env.DB.prepare(
+          `INSERT INTO kakao_pending_receipts (id, sender_key, date, merchant, items, quantity, amount, tax, supply_amount, payment_method, code, code_label, memo, file_path, file_name, status, created_at)
+           VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 'kakao_receipt.jpg', 'PENDING', ?)`
+        ).bind(
+          id, senderKey, recDate, parsed.merchant || '카톡 영수증', parsed.items || '',
+          amount, tax, supplyAmount, parsed.paymentMethod || '카드',
+          inferred.code, inferred.label,
+          ocrError ? `[카톡접수·OCR주의: ${ocrError}]` : '[카톡 접수]',
+          filePath, createdAt
+        ).run();
+
+        return kakaoReply(
+          `📩 유년부 회계 대기함에 접수되었습니다!\n• 날짜: ${recDate}\n• 가맹점: ${parsed.merchant || '미인식'}\n• 금액: ${amount.toLocaleString()}원\n• 예상과목: [${inferred.code}] ${inferred.label}${ocrError ? '\n⚠️ OCR 일부 보완 필요' : ''}\n\n👉 회계 확인 후 [OK] 시 장부에 반영됩니다: ${url.origin}`,
+          defaultQuick
+        );
+      }
+
+      // B. Budget Status Query
+      if (/^(예산|잔액|현황|집행|결산)/.test(utterance)) {
+        const curY = new Date().getFullYear();
+        const summary = await getBudgetSummaryD1(env, curY);
+        return kakaoReply(
+          `📊 ${curY}년 유년부 예산 현황\n• 총 예산: ${summary.totalBudget.toLocaleString()}원\n• 실지출: ${summary.totalSpent.toLocaleString()}원 (${summary.overallBurnRate}%)\n• 청구대기: ${(summary.totalPendingClaims || 0).toLocaleString()}원\n• 잔여예산: ${summary.totalRemaining.toLocaleString()}원\n\n상세보기: ${url.origin}`,
+          defaultQuick
+        );
+      }
+
+      // C. Quick Text Expense Entry ("상호명 금액" e.g. "파리바게뜨 간식 25000")
+      const quickMatch = utterance.match(/^(.+?)\s+([0-9,]+)\s*원?$/);
+      if (quickMatch) {
+        const desc = quickMatch[1].trim();
+        const amount = Number(quickMatch[2].replace(/,/g, '')) || 0;
+        if (amount > 0) {
+          const today = new Date().toISOString().split('T')[0];
+          const inferred = inferChurchCode(desc, desc, '');
+          const sup = Math.round(amount / 1.1);
+          const id = `kko_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+          const senderKey = String(body?.userRequest?.user?.id || '');
+          await env.DB.prepare(`
+            CREATE TABLE IF NOT EXISTS kakao_pending_receipts (
+              id TEXT PRIMARY KEY, sender_key TEXT DEFAULT '', date TEXT, merchant TEXT, items TEXT,
+              quantity INTEGER DEFAULT 1, amount INTEGER DEFAULT 0, tax INTEGER DEFAULT 0, supply_amount INTEGER DEFAULT 0,
+              payment_method TEXT DEFAULT '카드', code TEXT DEFAULT 'H04', code_label TEXT DEFAULT '', memo TEXT DEFAULT '',
+              file_path TEXT DEFAULT '', file_name TEXT DEFAULT '', status TEXT DEFAULT 'PENDING', created_at TEXT
+            )
+          `).run();
+          await env.DB.prepare(
+            `INSERT INTO kakao_pending_receipts (id, sender_key, date, merchant, items, quantity, amount, tax, supply_amount, payment_method, code, code_label, memo, file_path, file_name, status, created_at)
+             VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, '카드', ?, ?, '[카톡 접수]', '', '', 'PENDING', ?)`
+          ).bind(id, senderKey, today, desc, desc, amount, amount - sup, sup, inferred.code, inferred.label, new Date().toISOString()).run();
+
+          return kakaoReply(
+            `📩 유년부 회계 대기함에 접수되었습니다!\n• 날짜: ${today}\n• 내용: ${desc}\n• 금액: ${amount.toLocaleString()}원\n• 예상과목: [${inferred.code}] ${inferred.label}\n\n👉 회계 확인 후 [OK] 시 장부에 반영됩니다.`,
+            defaultQuick
+          );
+        }
+      }
+
+      // D. Help / Default
+      return kakaoReply(
+        `📌 유년부 회계 카톡 연동 안내\n1. 영수증 사진 전송 → 회계 대기함 접수\n2. "간식 파리바게뜨 25000" 입력 → 회계 대기함 접수\n3. "예산" 입력 → 올해 예산·잔액 실시간 조회\n\n웹 장부(회계 OK 처리): ${url.origin}`,
+        defaultQuick
+      );
+    } catch (err) {
+      return kakaoReply(`처리 중 오류가 발생했습니다: ${err.message}`);
+    }
+  }
+
   // 2. Auth Guard for all other /api/* routes
   if (pinRequired) {
     const token = getBearerToken(request);
@@ -1064,6 +1252,80 @@ export async function onRequest(context) {
         await env.DB.prepare(`DELETE FROM receipts WHERE id = ?`).bind(id).run();
         return json({ success: true });
       }
+    }
+
+    // 7-1. Kakao Pending Receipt Queue (회계 확인 후 OK 시 정식 장부 반영)
+    const ensureKakaoPendingTableD1 = async () => {
+      await env.DB.prepare(`
+        CREATE TABLE IF NOT EXISTS kakao_pending_receipts (
+          id TEXT PRIMARY KEY, sender_key TEXT DEFAULT '', date TEXT, merchant TEXT, items TEXT,
+          quantity INTEGER DEFAULT 1, amount INTEGER DEFAULT 0, tax INTEGER DEFAULT 0, supply_amount INTEGER DEFAULT 0,
+          payment_method TEXT DEFAULT '카드', code TEXT DEFAULT 'H04', code_label TEXT DEFAULT '', memo TEXT DEFAULT '',
+          file_path TEXT DEFAULT '', file_name TEXT DEFAULT '', status TEXT DEFAULT 'PENDING', created_at TEXT
+        )
+      `).run();
+    };
+
+    if (path === '/kakao/pending' && method === 'GET') {
+      await ensureKakaoPendingTableD1();
+      const { results } = await env.DB.prepare(`SELECT * FROM kakao_pending_receipts WHERE status = 'PENDING' ORDER BY created_at DESC`).all();
+      return json({
+        success: true,
+        data: (results || []).map(r => ({
+          id: r.id, senderKey: r.sender_key || '', date: r.date || '', merchant: r.merchant || '',
+          items: r.items || '', quantity: Number(r.quantity) || 1, amount: Number(r.amount) || 0,
+          tax: Number(r.tax) || 0, supplyAmount: Number(r.supply_amount) || 0,
+          paymentMethod: r.payment_method || '카드', code: r.code || 'H04', codeLabel: r.code_label || '',
+          memo: r.memo || '', filePath: r.file_path || '', fileName: r.file_name || '',
+          status: r.status || 'PENDING', createdAt: r.created_at || ''
+        }))
+      });
+    }
+
+    const kakaoPendingMatch = path.match(/^\/kakao\/pending\/([^/]+)\/(approve|reject)$/);
+    if (kakaoPendingMatch && method === 'POST') {
+      await ensureKakaoPendingTableD1();
+      const id = decodeURIComponent(kakaoPendingMatch[1]);
+      const action = kakaoPendingMatch[2];
+      const existing = await env.DB.prepare(`SELECT * FROM kakao_pending_receipts WHERE id = ?`).bind(id).first();
+      if (!existing) return json({ success: false, error: '대기 항목을 찾을 수 없습니다.' }, 404);
+
+      if (action === 'reject') {
+        await env.DB.prepare(`UPDATE kakao_pending_receipts SET status = 'REJECTED' WHERE id = ?`).bind(id).run();
+        return json({ success: true });
+      }
+      if (existing.status !== 'PENDING') return json({ success: false, error: '이미 처리된 항목입니다.' }, 400);
+
+      const b = await request.json().catch(() => ({}));
+      const finalDate = b.date || existing.date || new Date().toISOString().split('T')[0];
+      if (isPastYear(finalDate)) return pastYearForbidden(`${finalDate.slice(0, 4)}년`);
+
+      const amount = b.amount !== undefined ? Number(b.amount) : Number(existing.amount) || 0;
+      const supplyAmount = Math.round(amount / 1.1);
+      const tax = amount - supplyAmount;
+      const code = b.code || existing.code || 'H04';
+      const foundCode = ALL_CHURCH_CODES.find(c => c.code === code);
+      const recId = `rec_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const now = new Date().toISOString();
+
+      await env.DB.prepare(
+        `INSERT INTO receipts (id, date, merchant, items, quantity, amount, tax, supply_amount, payment_method, code, code_label, memo, file_path, file_name, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(
+        recId, finalDate,
+        b.merchant !== undefined ? b.merchant : (existing.merchant || ''),
+        b.items !== undefined ? b.items : (existing.items || ''),
+        b.quantity !== undefined ? Number(b.quantity) : (Number(existing.quantity) || 1),
+        amount, tax, supplyAmount,
+        b.paymentMethod || existing.payment_method || '카드',
+        code, b.codeLabel || (foundCode ? foundCode.label : (existing.code_label || '')),
+        b.memo !== undefined ? b.memo : (existing.memo || ''),
+        existing.file_path || '', existing.file_name || '', now
+      ).run();
+
+      await env.DB.prepare(`UPDATE kakao_pending_receipts SET status = 'APPROVED' WHERE id = ?`).bind(id).run();
+      const inserted = await env.DB.prepare(`SELECT * FROM receipts WHERE id = ?`).bind(recId).first();
+      return json({ success: true, record: mapReceiptRow(inserted) });
     }
 
     // 8. Budget & Simulation
