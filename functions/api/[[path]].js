@@ -640,22 +640,25 @@ export async function onRequest(context) {
       const params = body?.action?.params || {};
       const detailParams = body?.action?.detailParams || {};
 
-      // Extract image URL from Kakao OpenBuilder params or utterance
-      let imageUrl = '';
-      for (const candidate of [params.receipt_image, params.image, params.imageUrl, detailParams?.receipt_image?.origin, detailParams?.receipt_image?.value]) {
-        if (typeof candidate === 'string' && /^https?:\/\//i.test(candidate.trim())) {
-          imageUrl = candidate.trim();
-          break;
+      // Recursively extract image URL(s) from Kakao OpenBuilder params (supports secureimage JSON / List(...))
+      const extractUrls = (val, out = []) => {
+        if (!val) return out;
+        if (typeof val === 'string') {
+          const matches = val.match(/https?:\/\/[^\s"'<>()\\,]+/gi);
+          if (matches) matches.forEach(u => out.push(u));
+          return out;
         }
-        if (candidate && typeof candidate === 'object' && typeof candidate.url === 'string') {
-          imageUrl = candidate.url;
-          break;
+        if (Array.isArray(val)) {
+          val.forEach(v => extractUrls(v, out));
+          return out;
         }
-      }
-      if (!imageUrl) {
-        const urlMatch = utterance.match(/https?:\/\/[^\s"'<>]+/i);
-        if (urlMatch) imageUrl = urlMatch[0];
-      }
+        if (typeof val === 'object') {
+          Object.values(val).forEach(v => extractUrls(v, out));
+        }
+        return out;
+      };
+      const candidateUrls = extractUrls([params, detailParams, body?.userRequest?.params, utterance]);
+      const imageUrl = candidateUrls.find(u => /\.(jpe?g|png|webp|gif|heic)/i.test(u) || /kakaocdn|talk|secureimage|dn-talk/i.test(u)) || candidateUrls[0] || '';
 
       const defaultQuick = [
         { label: '예산 현황', action: 'message', messageText: '예산' },
@@ -749,7 +752,7 @@ export async function onRequest(context) {
         ).run();
 
         return kakaoReply(
-          `📩 유년부 회계 대기함에 접수되었습니다!\n• 날짜: ${recDate}\n• 가맹점: ${parsed.merchant || '미인식'}\n• 금액: ${amount.toLocaleString()}원\n• 예상과목: [${inferred.code}] ${inferred.label}${ocrError ? '\n⚠️ OCR 일부 보완 필요' : ''}\n\n👉 회계 담당자 확인 후 [OK] 시 장부에 반영됩니다.`,
+          '전송하신 영수증을 확인하여 처리하겠습니다 - 회계 올림',
           defaultQuick
         );
       }
@@ -789,7 +792,7 @@ export async function onRequest(context) {
           ).bind(id, senderKey, today, desc, desc, amount, amount - sup, sup, inferred.code, inferred.label, new Date().toISOString()).run();
 
           return kakaoReply(
-            `📩 유년부 회계 대기함에 접수되었습니다!\n• 날짜: ${today}\n• 내용: ${desc}\n• 금액: ${amount.toLocaleString()}원\n• 예상과목: [${inferred.code}] ${inferred.label}\n\n👉 회계 확인 후 [OK] 시 장부에 반영됩니다.`,
+            '전송하신 영수증을 확인하여 처리하겠습니다 - 회계 올림',
             defaultQuick
           );
         }
